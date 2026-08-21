@@ -1,0 +1,51 @@
+{
+  "name": "parasorter-superdev",
+  "productName": "ParaSorter",
+  "version": "2.0.0",
+  "description": "A cross-platform desktop application for manual inspection of homolog trees. Renders tree files directly (Newick), colors them from a tree_colors.tsv file, and supports rooting. Part of the PhyloFisher project.",
+  "author": "PhyloFisher Project",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder -mwl",
+    "dist-mac": "electron-builder -m",
+    "dist-win": "electron-builder -w --x64",
+    "dist-lin": "electron-builder -l --x64"
+  },
+  "keywords": [
+    "phylogeny",
+    "bioinformatics",
+    "phylofisher"
+  ],
+  "devDependencies": {
+    "electron": "^43.4.0",
+    "electron-builder": "^26.0.12"
+  },
+  "dependencies": {
+    "bootstrap": "^4.5.0",
+    "jquery": "^3.5.1",
+    "popper.js": "^1.16.1",
+    "snapsvg": "^0.5.1",
+    "underscore": "^1.13.6"
+  },
+  "build": {
+    "mac": {
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": "arm64"
+        }
+      ]
+    }
+  },
+  "allowScripts": {
+    "electron@39.8.10": true,
+    "electron-winstaller@5.4.0": true
+  }
+}

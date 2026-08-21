@@ -1,0 +1,195 @@
+'use strict';
+
+// An unrooted tree graph representation that supports re-rooting.
+//
+// graph.nodes[i] = {
+//   idx, name (leaf only), label (internal only), support (internal only),
+//   isLeaf, neighbors: [{ idx, length }, ...]
+// }
+// graph.rootIdx is just the node currently used as the display root - the
+// rooted parent/child directions are derived on demand, so re-rooting never
+// requires mutating the rest of the graph.
+
+window.TreeModel = (function () {
+
+  function buildGraphFromNested(nestedRoot) {
+    const nodes = [];
+
+    function addNode(partial) {
+      const idx = nodes.length;
+      nodes.push(Object.assign({ idx, neighbors: [] }, partial));
+      return idx;
+    }
+
+    function connect(aIdx, bIdx, length) {
+      const len = (length == null || isNaN(length)) ? 0 : length;
+      nodes[aIdx].neighbors.push({ idx: bIdx, length: len });
+      nodes[bIdx].neighbors.push({ idx: aIdx, length: len });
+    }
+
+    function visit(n) {
+      const isLeaf = !n.children || n.children.length === 0;
+      const idx = addNode({
+        name: isLeaf ? n.name : null,
+        label: isLeaf ? null : n.label,
+        support: isLeaf ? null : n.support,
+        isLeaf: isLeaf
+      });
+
+      if (!isLeaf) {
+        for (const child of n.children) {
+          const childIdx = visit(child);
+          connect(idx, childIdx, child.length);
+        }
+      }
+
+      return idx;
+    }
+
+    const rootIdx = visit(nestedRoot);
+    return { nodes, rootIdx };
+  }
+
+  // Builds a rooted tree (parent -> children, with branch lengths) by
+  // walking the graph outward from `rootIdx`. Does not mutate the graph.
+  function getRootedTree(graph, rootIdx) {
+    const nodes = graph.nodes;
+    const visited = new Array(nodes.length).fill(false);
+
+    function build(idx, incomingLength) {
+      visited[idx] = true;
+      const n = nodes[idx];
+      const node = {
+        idx,
+        name: n.name,
+        label: n.label,
+        support: n.support,
+        length: incomingLength,
+        children: []
+      };
+
+      for (const nb of n.neighbors) {
+        if (!visited[nb.idx]) {
+          node.children.push(build(nb.idx, nb.length));
+        }
+      }
+
+      return node;
+    }
+
+    return build(rootIdx, 0);
+  }
+
+  // Splits the edge between nodeAIdx and nodeBIdx, inserting a new node
+  // `lengthFromA` away from nodeAIdx, and makes that new node the root.
+  // Returns the new node's index.
+  function rerootOnEdge(graph, nodeAIdx, nodeBIdx, lengthFromA) {
+    const nodes = graph.nodes;
+    const nodeA = nodes[nodeAIdx];
+    const edgeIdx = nodeA.neighbors.findIndex(nb => nb.idx === nodeBIdx);
+
+    if (edgeIdx === -1) {
+      throw new Error('rerootOnEdge: nodes are not adjacent');
+    }
+
+    const totalLength = nodeA.neighbors[edgeIdx].length;
+    const lenA = Math.max(0, Math.min(totalLength, lengthFromA));
+    const lenB = totalLength - lenA;
+
+    // If the split point is (near) an existing endpoint, just root there
+    // instead of creating a degenerate zero-length node.
+    if (lenA <= 1e-9) { graph.rootIdx = nodeAIdx; return nodeAIdx; }
+    if (lenB <= 1e-9) { graph.rootIdx = nodeBIdx; return nodeBIdx; }
+
+    nodeA.neighbors.splice(edgeIdx, 1);
+    const nodeB = nodes[nodeBIdx];
+    const backEdgeIdx = nodeB.neighbors.findIndex(nb => nb.idx === nodeAIdx);
+    nodeB.neighbors.splice(backEdgeIdx, 1);
+
+    const newIdx = nodes.length;
+    nodes.push({ idx: newIdx, name: null, label: null, support: null, isLeaf: false, neighbors: [] });
+
+    nodes[newIdx].neighbors.push({ idx: nodeAIdx, length: lenA });
+    nodeA.neighbors.push({ idx: newIdx, length: lenA });
+
+    nodes[newIdx].neighbors.push({ idx: nodeBIdx, length: lenB });
+    nodeB.neighbors.push({ idx: newIdx, length: lenB });
+
+    graph.rootIdx = newIdx;
+    return newIdx;
+  }
+
+  // Weighted single-source traversal over the tree (there is exactly one
+  // path between any two nodes, so a simple DFS/BFS gives true distances).
+  function farthestNode(graph, fromIdx) {
+    const nodes = graph.nodes;
+    const dist = new Array(nodes.length).fill(-1);
+    const parent = new Array(nodes.length).fill(-1);
+
+    dist[fromIdx] = 0;
+    const stack = [fromIdx];
+    let farIdx = fromIdx;
+
+    while (stack.length) {
+      const cur = stack.pop();
+      for (const nb of nodes[cur].neighbors) {
+        if (dist[nb.idx] === -1) {
+          dist[nb.idx] = dist[cur] + nb.length;
+          parent[nb.idx] = cur;
+          if (dist[nb.idx] > dist[farIdx]) farIdx = nb.idx;
+          stack.push(nb.idx);
+        }
+      }
+    }
+
+    return { farIdx, dist, parent };
+  }
+
+  // Classic tree-diameter midpoint rooting: find one end of the diameter (A)
+  // by traversing from an arbitrary leaf, find the other end (B) by
+  // traversing from A, then root at the midpoint (by branch length) of the
+  // A-B path. Returns the new root node index.
+  function midpointRoot(graph) {
+    const nodes = graph.nodes;
+    if (nodes.length < 3) return graph.rootIdx;
+
+    const anyLeafIdx = nodes.findIndex(n => n.isLeaf);
+    const startIdx = anyLeafIdx === -1 ? 0 : anyLeafIdx;
+
+    const pass1 = farthestNode(graph, startIdx);
+    const A = pass1.farIdx;
+    const pass2 = farthestNode(graph, A);
+    const B = pass2.farIdx;
+    const total = pass2.dist[B];
+    const half = total / 2;
+
+    // Reconstruct the A -> B path.
+    const path = [];
+    let cur = B;
+    while (cur !== -1) {
+      path.push(cur);
+      cur = pass2.parent[cur];
+    }
+    path.reverse(); // now A ... B
+
+    let acc = 0;
+    for (let i = 0; i < path.length - 1; i++) {
+      const segLen = pass2.dist[path[i + 1]] - pass2.dist[path[i]];
+      if (acc + segLen >= half) {
+        const lengthFromA = half - acc;
+        return rerootOnEdge(graph, path[i], path[i + 1], lengthFromA);
+      }
+      acc += segLen;
+    }
+
+    graph.rootIdx = B;
+    return B;
+  }
+
+  return {
+    buildGraphFromNested,
+    getRootedTree,
+    rerootOnEdge,
+    midpointRoot
+  };
+})();
