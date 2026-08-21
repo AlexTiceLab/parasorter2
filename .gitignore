@@ -1,9 +1,9 @@
 *.DS_Store
-tmp/*
-dist/*
-.idea/*
-.claude/*
-examples/*
+tmp/
+dist/
+.idea/
+.claude/
+examples/
 
 # Logs
 logs
