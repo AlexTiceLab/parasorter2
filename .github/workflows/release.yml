@@ -1,0 +1,61 @@
+name: Release
+
+# Builds ParaSorter for macOS, Windows, and Linux with electron-builder and
+# publishes the installers to a GitHub Release.
+#
+# Push a tag like "v2.0.1" to trigger a real release, or run this workflow
+# manually from the Actions tab to rebuild without tagging. Either way,
+# electron-builder names the release from the "version" field in
+# package.json, and it publishes as a draft by default - review the
+# generated release on GitHub and publish it by hand when it's ready.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            script: dist-mac
+          - os: windows-latest
+            script: dist-win
+          - os: ubuntu-latest
+            script: dist-lin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and publish
+        run: npm run ${{ matrix.script }} -- --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Don't let electron-builder pick up a stray signing identity from
+          # the runner's default keychain; only sign if CSC_LINK is set below.
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          # Optional macOS code signing - set these repo secrets to sign the
+          # .dmg. Left unset, the build proceeds unsigned.
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          # Optional macOS notarization - electron-builder only attempts it
+          # when all three of these are present.
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
