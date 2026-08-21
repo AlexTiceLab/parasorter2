@@ -32,6 +32,9 @@
     "underscore": "^1.13.6"
   },
   "build": {
+    "linux": {
+      "target": ["AppImage"]
+    },
     "mac": {
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
