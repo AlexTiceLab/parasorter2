@@ -73,6 +73,11 @@ above for what's different (mainly: less) in standalone mode.
 - **Root at Midpoint** - one click, uses the classic tree-diameter algorithm.
 - **Reroot on Branch** - toggle the mode, then click any branch to root the
   tree there.
+- **Order Nodes** - ladderize the tree, FigTree/Pear Tree style: Increasing
+  puts each node's smallest clade first (top), Decreasing puts the largest
+  first; click the active one again (or "Original Order" in the Tree menu)
+  to go back to the graph's own order. Persists across re-rooting and the
+  branch-lengths toggle.
 - **Concat Select** - toggle the mode, then click same-taxon tips to mark
   them for merging into one sequence later. See "Concat Select mode" below.
 - Toggle branch-length ("phylogram") vs. equal-spacing ("cladogram") layout;

@@ -175,6 +175,24 @@ var useBranchLengths = true;
 var rerootMode = false;
 var suppressModeChangeTracking = false;
 
+// Ladderize display order - 'none' (whatever order the graph/file gives),
+// 'asc' (each node's smallest clade first/top), or 'desc' (largest
+// first/top). A persistent display setting like useBranchLengths rather
+// than a one-off action like reroot: renderFromGraph re-applies it to
+// every freshly-built rooted tree (see TreeModel.ladderize's own comment
+// for why), so it survives re-rooting, midpoint rooting, and the branch
+// lengths toggle.
+var nodeOrder = 'none';
+
+// Re-runs the always-visible search bar's find against the freshly-drawn
+// #svg (set to runFind once the find bar is wired up, inside the
+// $(document).ready block below - that's also where $findInput etc. live,
+// out of reach of renderFromGraph up here). Every renderFromGraph() call
+// replaces #svg's contents wholesale, which would otherwise strand any
+// existing highlights on detached elements and leave a stale match count
+// on screen until the next keystroke.
+var refreshFind = null;
+
 // Concat Select mode: marks which of the CURRENT gene's same-taxon tips
 // (Project.resolveTip's uniqueId) are meant to be collapsed into one
 // composite sequence later - bookkeeping only, see onConcatTipClick. Reset
@@ -725,6 +743,7 @@ function renderFromGraph() {
   var snapshot = appMode === 'project' ? snapshotState() : null;
 
   var rooted = window.TreeModel.getRootedTree(graph, graph.rootIdx);
+  if (nodeOrder !== 'none') window.TreeModel.ladderize(rooted, nodeOrder);
   var layout = window.TreeLayout.computeLayout(rooted, {useBranchLengths: useBranchLengths});
 
   if (useBranchLengths && layout.maxX === 0) {
@@ -756,6 +775,7 @@ function renderFromGraph() {
   renderTaxonomyPanel(layout.root);
   renderAlignmentPanel(layout.root);
   renderConcatGroupsPanel();
+  if (refreshFind) refreshFind();
 }
 
 // Builds one row per tip, in the tree's CURRENT top-to-bottom order (same
@@ -1411,6 +1431,18 @@ function setRerootMode(active) {
   if (active) setConcatSelectMode(false); // mutually exclusive - see setConcatSelectMode
 }
 
+// Sets the ladderize display order absolutely (not a toggle) - see
+// nodeOrder's own comment. Toolbar buttons decide for themselves whether a
+// click means "turn on" or "back to none" (clicking the already-active one
+// switches it off); the app menu's Increasing/Decreasing/Original Order
+// items each just want one fixed state regardless of what's current.
+function setNodeOrder(order) {
+  nodeOrder = order;
+  $('#orderNodesAsc').toggleClass('active btn-success', order === 'asc').toggleClass('btn-outline-success', order !== 'asc');
+  $('#orderNodesDesc').toggleClass('active btn-success', order === 'desc').toggleClass('btn-outline-success', order !== 'desc');
+  renderFromGraph();
+}
+
 $(document).ready(function () {
   var $spinner = $('#loading-block');
   var show_spinner = function () { $spinner.show(); };
@@ -1503,6 +1535,14 @@ $(document).ready(function () {
 
   $('#rerootModeToggle').on("click", function () {
     setRerootMode(!rerootMode);
+  });
+
+  $('#orderNodesAsc').on("click", function () {
+    setNodeOrder(nodeOrder === 'asc' ? 'none' : 'asc');
+  });
+
+  $('#orderNodesDesc').on("click", function () {
+    setNodeOrder(nodeOrder === 'desc' ? 'none' : 'desc');
   });
 
   $('#concatSelectModeToggle').on("click", function () {
@@ -1741,8 +1781,8 @@ $(document).ready(function () {
 
   $("button").on("click", function () { this.blur(); });
 
-  // Find bar
-  var $findBar = $('#find-bar');
+  // Search bar - always visible in the toolbar (see #find-bar in
+  // index.html/styles.css), rather than a Cmd/Ctrl+F popover.
   var $findInput = $('#find-input');
   var $findCount = $('#find-count');
 
@@ -1814,27 +1854,26 @@ $(document).ready(function () {
     else updateFindCount();
   }
 
-  function openFindBar() {
-    $findBar.show();
-    $findInput.focus().select();
-    runFind();
-  }
-
-  function closeFindBar() {
-    $findBar.hide();
+  function clearFind() {
     $findInput.val('');
     $findCount.text('');
     clearFindHighlights();
   }
 
+  // See refreshFind's own comment (near the top of the file) for why
+  // renderFromGraph needs this hook rather than calling runFind directly.
+  refreshFind = runFind;
+
   $findInput.on('input', runFind);
 
   $('#find-next').on('click', function () { setActiveMatch(findActiveIndex + 1); $findInput.focus(); });
   $('#find-prev').on('click', function () { setActiveMatch(findActiveIndex - 1); $findInput.focus(); });
-  $('#find-close').on('click', closeFindBar);
 
   $findInput.on('keydown', function (e) {
     if (e.key === 'Enter') setActiveMatch(findActiveIndex + (e.shiftKey ? -1 : 1));
+    // Bar is always visible now, so there's nothing to close - Escape just
+    // clears whatever's typed, same as it would in a browser's find box.
+    if (e.key === 'Escape' && $findInput.val()) clearFind();
   });
 
   $('#group-preview-close').on('click', closeGroupPreviewModal);
@@ -1844,16 +1883,20 @@ $(document).ready(function () {
   $('#group-preview-modal').on('click', function (e) { if (e.target === this) closeGroupPreviewModal(); });
 
   $(document).on('keydown', function (e) {
-    if (e.key === 'Escape' && $findBar.is(':visible')) closeFindBar();
     if (e.key === 'Escape' && $('#group-preview-modal').is(':visible')) closeGroupPreviewModal();
   });
 
-  window.menuApi.onFind(openFindBar);
+  // Bar is always on-screen already - Cmd/Ctrl+F just jumps focus to it
+  // and selects whatever's there, ready to type over.
+  window.menuApi.onFind(function () { $findInput.focus().select(); });
   // Cmd/Ctrl+O is global regardless of mode - a no-op outside project mode
   // (including before a mode is even picked), where there's no
   // #open-project-button click to forward it to.
   window.menuApi.onOpenProject(function () { if (appMode === 'project') $('#open-project-button').click(); });
   window.menuApi.onRootMidpoint(function () { $('#rootMidpoint').click(); });
   window.menuApi.onToggleRerootMode(function () { setRerootMode(!rerootMode); });
+  window.menuApi.onOrderNodesAsc(function () { setNodeOrder('asc'); });
+  window.menuApi.onOrderNodesDesc(function () { setNodeOrder('desc'); });
+  window.menuApi.onOrderNodesNone(function () { setNodeOrder('none'); });
   window.menuApi.onToggleConcatSelectMode(function () { setConcatSelectMode(!concatSelectMode); });
 });

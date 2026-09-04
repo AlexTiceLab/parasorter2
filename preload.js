@@ -38,4 +38,7 @@ contextBridge.exposeInMainWorld('menuApi', {
     onRootMidpoint: (cb) => ipcRenderer.on('menu:root-midpoint', () => cb()),
     onToggleRerootMode: (cb) => ipcRenderer.on('menu:toggle-reroot-mode', () => cb()),
     onToggleConcatSelectMode: (cb) => ipcRenderer.on('menu:toggle-concat-select-mode', () => cb()),
+    onOrderNodesAsc: (cb) => ipcRenderer.on('menu:order-nodes-asc', () => cb()),
+    onOrderNodesDesc: (cb) => ipcRenderer.on('menu:order-nodes-desc', () => cb()),
+    onOrderNodesNone: (cb) => ipcRenderer.on('menu:order-nodes-none', () => cb()),
 });

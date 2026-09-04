@@ -96,6 +96,32 @@ const template = [
         type: "checkbox",
         accelerator: "CmdOrCtrl+G",
         click: () => sendToFocusedWindow('menu:toggle-concat-select-mode')
+      },
+      {
+        type: 'separator'
+      },
+      {
+        label: "Order Nodes",
+        submenu: [
+          {
+            id: "order-nodes-asc",
+            label: "Increasing Node Order",
+            click: () => sendToFocusedWindow('menu:order-nodes-asc')
+          },
+          {
+            id: "order-nodes-desc",
+            label: "Decreasing Node Order",
+            click: () => sendToFocusedWindow('menu:order-nodes-desc')
+          },
+          {
+            type: 'separator'
+          },
+          {
+            id: "order-nodes-none",
+            label: "Original Order",
+            click: () => sendToFocusedWindow('menu:order-nodes-none')
+          }
+        ]
       }
     ]
   },

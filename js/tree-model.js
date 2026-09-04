@@ -186,10 +186,42 @@ window.TreeModel = (function () {
     return B;
   }
 
+  // Ladderizes a rooted tree in place - the same "Order nodes" display
+  // option FigTree and Pear Tree offer, sorting every node's children by
+  // descendant tip count instead of leaving them in file/graph order.
+  // direction 'asc' puts each node's smallest clade first (top), so the
+  // tree fans out into the classic ladder shape reading top-to-bottom
+  // small-to-large; 'desc' reverses that, largest clade first. Only
+  // reorders `root.children` (recursively) - it's given a tree freshly
+  // built by getRootedTree, so there's no underlying graph state to keep
+  // in sync, and the caller (js/scripts.js's renderFromGraph) re-applies
+  // it on every render for exactly that reason: a fresh getRootedTree call
+  // would otherwise forget the ordering the next time anything re-renders
+  // (re-rooting, toggling branch lengths, etc).
+  function ladderize(root, direction) {
+    const sign = direction === 'desc' ? -1 : 1;
+    const tipCounts = new Map();
+
+    function visit(node) {
+      if (!node.children || node.children.length === 0) {
+        tipCounts.set(node, 1);
+        return 1;
+      }
+      node.children.forEach(visit);
+      node.children.sort((a, b) => sign * (tipCounts.get(a) - tipCounts.get(b)));
+      const total = node.children.reduce((sum, c) => sum + tipCounts.get(c), 0);
+      tipCounts.set(node, total);
+      return total;
+    }
+
+    visit(root);
+  }
+
   return {
     buildGraphFromNested,
     getRootedTree,
     rerootOnEdge,
-    midpointRoot
+    midpointRoot,
+    ladderize
   };
 })();

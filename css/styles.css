@@ -238,16 +238,18 @@ body {
   cursor: default;
 }
 
-/* Grouped controls (Tagging view / Rooting / Zoom / Alignment source) share
-   a track so they read as one cluster - Seaview/macOS-toolbar style -
-   instead of Bootstrap's default row of mutually-touching bordered
+/* Grouped controls (Tagging view / Rooting / Node order / Zoom / Alignment
+   source) share a track so they read as one cluster - Seaview/macOS-toolbar
+   style - instead of Bootstrap's default row of mutually-touching bordered
    buttons. Whichever button in a group currently carries .active or
    .btn-success (set by scripts.js) gets a solid accent fill - this covers
    true segmented choices (Unparsed/Parsed, Final/Untrimmed) and a plain
-   on/off toggle living in the same kind of group (Reroot on Branch)
-   equally well, since scripts.js only ever adds those classes to whichever
-   button is actually "on" right now. Root at Midpoint and the zoom buttons
-   never get them, so they stay plain, flat cluster buttons. */
+   on/off toggle living in the same kind of group (Reroot on Branch,
+   Increasing/Decreasing node order - each independently toggles off back to
+   "none" rather than always having one of the two active) equally well,
+   since scripts.js only ever adds those classes to whichever button is
+   actually "on" right now. Root at Midpoint and the zoom buttons never get
+   them, so they stay plain, flat cluster buttons. */
 #header .btn-group {
   background: var(--bg-surface);
   border: 1px solid var(--border);
@@ -574,20 +576,26 @@ body.resizing-names {
    cursor: pointer;
 }
 
+/* Always-visible search bar (js/scripts.js's find feature, searching
+   #svg text.tip-label) - lives in #header's toolbar row as one more chip,
+   styled after the standalone action buttons (#header .btn-outline-success)
+   it sits among, rather than the floating Cmd/Ctrl+F popover it used to be.
+   The whole chip takes the focus ring (:focus-within) so it reads as one
+   control, not just the bare text field. */
 #find-bar {
-  position: fixed;
-  top: 5px;
-  right: 10px;
-  z-index: 10000;
-  background: var(--bg-page);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 6px 8px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  box-shadow: var(--shadow-md);
-  transition: background-color .15s ease, border-color .15s ease;
+  gap: 4px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 3px 6px 3px 10px;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .12s ease;
+}
+
+#find-bar:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 #find-bar .btn {
@@ -595,7 +603,8 @@ body.resizing-names {
   background: transparent;
   color: var(--text-muted);
   border-radius: 6px;
-  padding: .2rem .45rem;
+  padding: .2rem .4rem;
+  line-height: 1;
   transition: background-color .12s ease, color .12s ease;
 }
 
@@ -605,26 +614,24 @@ body.resizing-names {
 }
 
 #find-input {
-  border: 1px solid var(--border);
-  background: var(--bg-surface);
+  border: none;
+  background: transparent;
   color: var(--text);
-  border-radius: 6px;
-  padding: 3px 8px;
+  font-family: var(--font-sans);
+  padding: .35rem 0;
   font-size: 13px;
-  width: 200px;
+  width: 160px;
   outline: none;
-  transition: border-color .12s ease, box-shadow .12s ease;
 }
 
-#find-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--focus-ring);
+#find-input::placeholder {
+  color: var(--text-faint);
 }
 
 #find-count {
   font-size: 12px;
   color: var(--text-muted);
-  min-width: 50px;
+  min-width: 34px;
   text-align: center;
 }
 
@@ -988,9 +995,9 @@ body.resizing-names {
 
 /* Startup mode picker (Within PhyloFisher / Outside PhyloFisher) - see
    js/scripts.js's chooseMode(). A fixed overlay like #loading-block, but
-   sits above everything (including #find-bar/#reroot-banner, though
-   neither can actually be showing yet at this point) since the choice
-   gates every other control in #header. */
+   sits above everything (including #reroot-banner, though that can't
+   actually be showing yet at this point) since the choice gates every
+   other control in #header. */
 #mode-select-overlay {
   position: fixed;
   inset: 0;

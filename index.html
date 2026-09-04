@@ -66,6 +66,11 @@
         <button type="button" id="rerootModeToggle" class="btn btn-outline-success">Reroot on Branch</button>
       </div>
 
+      <div class="btn-group nav navbar-nav my-2 mr-1" role="group" aria-label="Node order">
+        <button type="button" id="orderNodesAsc" class="btn btn-outline-success" title="Ladderize: smallest clade first at every split">Increasing</button>
+        <button type="button" id="orderNodesDesc" class="btn btn-outline-success" title="Ladderize: largest clade first at every split">Decreasing</button>
+      </div>
+
       <div class="form-check my-2 mr-1" title="Draw branches proportional to their length">
         <input class="form-check-input" type="checkbox" id="useBranchLengths" checked>
         <label class="form-check-label small" for="useBranchLengths">Branch lengths</label>
@@ -91,18 +96,17 @@
         <input class="form-check-input" type="checkbox" id="darkModeToggle">
         <label class="form-check-label small" for="darkModeToggle">Dark mode</label>
       </div>
+
+      <div id="find-bar" class="my-2" title="Search tip labels in the tree">
+        <input id="find-input" type="text" placeholder="Search tree…" />
+        <span id="find-count"></span>
+        <button type="button" id="find-prev" class="btn btn-sm" title="Previous match">&#9650;</button>
+        <button type="button" id="find-next" class="btn btn-sm" title="Next match">&#9660;</button>
+      </div>
     </nav>
 
     <div id="project-status"></div>
     <div id="concat-groups-panel" style="display: none;"></div>
-  </div>
-
-  <div id="find-bar" style="display: none;">
-    <input id="find-input" type="text" placeholder="Find..." />
-    <span id="find-count"></span>
-    <button id="find-prev" class="btn btn-sm btn-outline-secondary">&#9650;</button>
-    <button id="find-next" class="btn btn-sm btn-outline-secondary">&#9660;</button>
-    <button id="find-close" class="btn btn-sm btn-outline-secondary">&times;</button>
   </div>
 
   <div id="reroot-banner" style="display: none;">Reroot mode: click a branch to root the tree there.</div>
