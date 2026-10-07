@@ -37,6 +37,18 @@ const template = [
         label: "Open Project…",
         accelerator: "CmdOrCtrl+O",
         click: () => sendToFocusedWindow('menu:open-project')
+      },
+      {
+        id: "export-pdf",
+        label: "Export as PDF…",
+        accelerator: "CmdOrCtrl+E",
+        click: () => sendToFocusedWindow('menu:export-pdf')
+      },
+      {
+        id: "print-screen",
+        label: "Print Screen to PDF…",
+        accelerator: "CmdOrCtrl+Shift+E",
+        click: () => sendToFocusedWindow('menu:print-screen')
       }
     ]
   },

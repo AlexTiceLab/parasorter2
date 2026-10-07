@@ -132,6 +132,12 @@ window.TreeRenderer = (function () {
   var RIGHT_LABEL_SPACE = 400;
   var ROW_HEIGHT = 22;
   var MAX_X_UNIT_WIDTH = 900;
+  // Size of the suspicious-clade warning triangle. Module-level rather than
+  // local to the clade pass that draws it, because the support values are
+  // drawn earlier (in draw()) at the very same node and need to know how
+  // much room the triangle will take.
+  var FLAG_HALF_WIDTH = 12;
+  var FLAG_HEIGHT = 22;
   // Blank strip reserved directly above row 0, on top of TOP_MARGIN - the
   // tree itself draws nothing in it. AlignmentRenderer's column-position
   // ruler lives in its own element now (#alignment-ruler-row, sticky, so it
@@ -245,7 +251,11 @@ window.TreeRenderer = (function () {
           // Centered on the node's own branch line (y), not sitting above
           // it - dominant-baseline: middle centers the glyph on the given
           // y itself rather than treating y as its (bottom) baseline.
-          svg.text(x + 3, y, String(node.support))
+          // If this node anchors a suspicious clade, the ⚠ flag gets drawn
+          // centered on (x, y) later and would bury the number underneath
+          // it, so start the text clear of the triangle's right edge instead.
+          var supportX = x + 3 + (flaggedNodes.has(node) ? FLAG_HALF_WIDTH : 0);
+          svg.text(supportX, y, String(node.support))
             .attr({fontSize: 9, fill: textColor, fontWeight: 'bold', 'dominant-baseline': 'middle'});
         }
 
@@ -368,8 +378,6 @@ window.TreeRenderer = (function () {
       }
     }
 
-    draw(layout.root, null);
-
     // Suspicious clades (see js/suspicious-clades.js) are just leaf-name
     // sets - independent of rooting - so mapping one onto THIS render
     // means finding the node in THIS layout whose full set of descendant
@@ -403,6 +411,18 @@ window.TreeRenderer = (function () {
       return found;
     }
 
+    // Anchors are resolved before anything is drawn: draw() has to know
+    // which nodes end up under a ⚠ so it can shift those nodes' support
+    // values out from under it. Clades whose anchor is null (split across
+    // the current root) drop out here, and so are skipped by the drawing
+    // pass below as well.
+    var cladeAnchors = suspiciousClades.map(function (clade) {
+      return {clade: clade, anchor: findCladeAnchor(layout.root, new Set(clade.leaves))};
+    }).filter(function (entry) { return entry.anchor; });
+    var flaggedNodes = new Set(cladeAnchors.map(function (entry) { return entry.anchor.node; }));
+
+    draw(layout.root, null);
+
     function addTitle(el, text) {
       var t = document.createElementNS('http://www.w3.org/2000/svg', 'title');
       t.textContent = text;
@@ -415,12 +435,12 @@ window.TreeRenderer = (function () {
     // left edge of the canvas, and a large ⚠ right on the branching node
     // itself - both anchored to the clade's actual position in the tree
     // instead of a fixed spot, so they still make sense after rerooting.
-    suspiciousClades.forEach(function (clade) {
+    cladeAnchors.forEach(function (entry) {
+      var clade = entry.clade;
+      var anchor = entry.anchor;
+
       var ys = clade.leaves.map(function (name) { return leafY[name]; }).filter(function (y) { return y != null; });
       if (ys.length === 0) return;
-
-      var anchor = findCladeAnchor(layout.root, new Set(clade.leaves));
-      if (!anchor) return;
 
       var top = Math.min.apply(null, ys) - ROW_HEIGHT / 2;
       var bottom = Math.max.apply(null, ys) + ROW_HEIGHT / 2;
@@ -449,11 +469,10 @@ window.TreeRenderer = (function () {
       // SVG is concerned, so `fill` can't recolor just the "!" inside it
       // independently of the triangle - drawing them as separate shapes
       // can.
-      var triHalfW = 12, triH = 22;
       var triangle = svg.path(
-        'M ' + nodeX + ',' + (nodeY - triH / 2) +
-        ' L ' + (nodeX - triHalfW) + ',' + (nodeY + triH / 2) +
-        ' L ' + (nodeX + triHalfW) + ',' + (nodeY + triH / 2) + ' Z'
+        'M ' + nodeX + ',' + (nodeY - FLAG_HEIGHT / 2) +
+        ' L ' + (nodeX - FLAG_HALF_WIDTH) + ',' + (nodeY + FLAG_HEIGHT / 2) +
+        ' L ' + (nodeX + FLAG_HALF_WIDTH) + ',' + (nodeY + FLAG_HEIGHT / 2) + ' Z'
       );
       triangle.attr({fill: '#ffcc00', stroke: '#000', strokeWidth: 1.2, strokeLinejoin: 'round'});
 

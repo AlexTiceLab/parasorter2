@@ -116,3 +116,79 @@ ipcMain.handle('parasorter:open_alignment_dialog', async () => {
   return { path: filePath, content: fs.readFileSync(filePath, 'utf8') }
 })
 
+
+// Renders a standalone HTML page (just `body`, no app chrome) in a hidden
+// window and prints it to a single PDF page of exactly width x height CSS
+// pixels (at CSS's 96px/inch) - shared by Export as PDF and Print Screen
+// below.
+async function writeSinglePagePdf(body, width, height, filePath) {
+  const html = '<!doctype html><html><head><meta charset="utf-8"><style>' +
+    '@page { margin: 0; } html, body { margin: 0; padding: 0; } svg, img { display: block; }' +
+    '</style></head><body>' + body + '</body></html>'
+
+  const pdfWin = new BrowserWindow({
+    show: false,
+    width: Math.ceil(width),
+    height: Math.ceil(height),
+    webPreferences: { sandbox: true, contextIsolation: true, javascript: false }
+  })
+
+  // Loaded from a temp file, not a data: URL - a real tree's SVG (or a
+  // full-resolution screenshot) easily blows past Chromium's ~2MB URL limit.
+  const tmpPath = path.join(app.getPath('temp'), 'parasorter-pdf-' + process.pid + '-' + Date.now() + '.html')
+  fs.writeFileSync(tmpPath, html)
+
+  try {
+    await pdfWin.loadFile(tmpPath)
+    const pdf = await pdfWin.webContents.printToPDF({
+      printBackground: true,
+      // +1px of slack per side so rounding never spills the last row onto
+      // a second, nearly blank page.
+      pageSize: { width: (width + 1) / 96, height: (height + 1) / 96 },
+      margins: { marginType: 'none' }
+    })
+    fs.writeFileSync(filePath, pdf)
+  } finally {
+    pdfWin.destroy()
+    fs.rmSync(tmpPath, { force: true })
+  }
+}
+
+async function askPdfPath(parent, title, defaultName) {
+  const result = await dialog.showSaveDialog(parent, {
+    title: title,
+    defaultPath: (defaultName || 'tree') + '.pdf',
+    filters: [{ name: 'PDF', extensions: ['pdf'] }]
+  })
+  return (result.canceled || !result.filePath) ? null : result.filePath
+}
+
+// "Export as PDF" (js/scripts.js's exportTreePdf) - the renderer hands over
+// the tree's own serialized <svg> and its native pixel size, and this
+// prints just that SVG to a page sized to fit it exactly, rather than
+// printing the app window itself, which would capture the toolbar and only
+// whatever part of a large tree happens to be scrolled into view. The
+// result stays vector (text/lines, not a screenshot), so it zooms cleanly
+// in a PDF viewer.
+ipcMain.handle('parasorter:export_pdf', async (event, { svg, width, height, defaultName }) => {
+  const filePath = await askPdfPath(BrowserWindow.fromWebContents(event.sender), 'Export as PDF', defaultName)
+  if (!filePath) return null
+  await writeSinglePagePdf(svg, width, height, filePath)
+  return filePath
+})
+
+// "Print Screen" (js/scripts.js's printScreenPdf) - the opposite of Export
+// as PDF: only what's on screen right now, at the current zoom and scroll.
+// `rect` (CSS pixels, viewport-relative) is the part of the window the
+// renderer wants - the panes below the toolbar, with or without the
+// alignment. Captured before the save dialog opens so the dialog can't end
+// up in the shot. This one is a raster image (at the display's full
+// resolution), since it's a picture of the window, not a redraw of the tree.
+ipcMain.handle('parasorter:print_screen', async (event, { rect, defaultName }) => {
+  const image = await event.sender.capturePage(rect)
+  const filePath = await askPdfPath(BrowserWindow.fromWebContents(event.sender), 'Print Screen to PDF', defaultName)
+  if (!filePath) return null
+  const img = '<img src="' + image.toDataURL() + '" style="width:' + rect.width + 'px;height:' + rect.height + 'px">'
+  await writeSinglePagePdf(img, rect.width, rect.height, filePath)
+  return filePath
+})

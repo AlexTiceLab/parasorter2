@@ -357,8 +357,50 @@ function initDarkMode() {
 }
 
 window.onTaxonModeChanged = function () {
-  if (!suppressModeChangeTracking) modes_touched = true;
+  if (suppressModeChangeTracking) return;
+  modes_touched = true;
+  updateDuplicateOrthologBanner();
 };
+
+// #duplicate-ortholog-banner: warns when the CURRENT gene has more than one
+// tip marked 'o' (ortholog) that resolves to the same taxon
+// (Project.resolveTip's uniqueId) - each taxon is only meant to contribute
+// one ortholog per gene, so this is almost always a tagging mistake (the
+// extra tip usually belongs in the 'p' (paralog) slot instead). Purely
+// informational - doesn't block anything, and clears itself as soon as the
+// conflict is resolved. Only looks at the ordinary per-tip o/p/d checkmarks
+// (elements[tip].type_selector); Concat Select mode's own per-GROUP o/p
+// destination is a separate, much less-frequently-used slot and isn't
+// checked here.
+function updateDuplicateOrthologBanner() {
+  var $banner = $('#duplicate-ortholog-banner');
+  if (appMode !== 'project') { $banner.hide(); return; }
+
+  var byTaxon = new Map(); // uniqueId -> {label, tips: [tipName, ...]}
+  _.each(elements, function (val, tipName) {
+    if (!val.type_selector || val.type_selector.mode !== 'o') return;
+    var resolved = window.Project.resolveTip(tipName, dbTaxa, inputTaxa);
+    if (!resolved) return;
+    var entry = byTaxon.get(resolved.uniqueId);
+    if (!entry) {
+      entry = {
+        label: resolved.uniqueId + (resolved.info.longName ? ' (' + resolved.info.longName + ')' : ''),
+        tips: []
+      };
+      byTaxon.set(resolved.uniqueId, entry);
+    }
+    entry.tips.push(tipName);
+  });
+
+  var duplicates = Array.from(byTaxon.values()).filter(function (entry) { return entry.tips.length > 1; });
+  if (duplicates.length === 0) { $banner.hide(); return; }
+
+  var summary = duplicates.map(function (d) { return d.label; }).join(', ');
+  $banner
+    .text('Multiple orthologs marked for the same taxon: ' + summary)
+    .attr('title', duplicates.map(function (d) { return d.label + ': ' + d.tips.join(', '); }).join('\n'))
+    .show();
+}
 
 function snapshotState() {
   var snapshot = {};
@@ -768,7 +810,9 @@ function renderFromGraph() {
   });
 
   elements = svgInfo.elements;
+  $('#exportPdf, #printScreen').prop('disabled', false);
   if (snapshot) restoreState(snapshot);
+  updateDuplicateOrthologBanner();
   applyZoom();
 
   lastLayoutRoot = layout.root;
@@ -1622,18 +1666,169 @@ $(document).ready(function () {
   // and height scale together, since height:auto preserves the SVG's
   // aspect ratio) - the taxonomy and alignment panels both have to be
   // redrawn at the same treeScale or their rows drift out of sync with the
-  // tree's.
-  function applyZoomAndRealign() {
+  // tree's; setTreeScale() below does both.
+
+  // The slider is logarithmic - its value is log2(treeScale) * 100 - so
+  // each notch is the same relative step whether zoomed in or out, and
+  // 100% sits at value 0. Its min/max (in index.html) are the zoom limits.
+  var ZOOM_MIN = Math.pow(2, $("#zoomSlider").attr("min") / 100);
+  var ZOOM_MAX = Math.pow(2, $("#zoomSlider").attr("max") / 100);
+  var realignFrame = null;
+
+  // Set the zoom, keeping the tree point under (clientX, clientY) fixed on
+  // screen when an anchor is given (wheel/pinch). Horizontally that's #svg's
+  // own scroll, vertically the page's. The taxonomy/alignment redraw is
+  // deferred to the next frame so a fast pinch doesn't redraw them per event.
+  function setTreeScale(newScale, anchor) {
+    newScale = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, newScale));
+    if (newScale === treeScale) return;
+    var ratio = newScale / treeScale;
+    var svgPane = document.getElementById("svg");
+    var before = svgPane.getBoundingClientRect();
+    treeScale = newScale;
     applyZoom();
-    if (lastLayoutRoot) {
-      renderTaxonomyPanel(lastLayoutRoot);
-      renderAlignmentPanel(lastLayoutRoot);
+    if (anchor) {
+      var offsetX = anchor.clientX - before.left;
+      if (offsetX >= 0 && offsetX <= before.width) {
+        svgPane.scrollLeft = (svgPane.scrollLeft + offsetX) * ratio - offsetX;
+      }
+      var offsetY = anchor.clientY - before.top;
+      window.scrollBy(0, offsetY * ratio - offsetY);
+    }
+    $("#zoomSlider").val(Math.round(Math.log2(treeScale) * 100));
+    $("#zoomReset").text(Math.round(treeScale * 100) + "%");
+    if (realignFrame === null) {
+      realignFrame = requestAnimationFrame(function () {
+        realignFrame = null;
+        if (lastLayoutRoot) {
+          renderTaxonomyPanel(lastLayoutRoot);
+          renderAlignmentPanel(lastLayoutRoot);
+        }
+      });
     }
   }
 
-  $("#zoomIn").on("click", function () { treeScale += 0.1; applyZoomAndRealign(); });
-  $("#zoomFit").on("click", function () { treeScale = 1.0; applyZoomAndRealign(); });
-  $("#zoomOut").on("click", function () { treeScale = Math.max(0.1, treeScale - 0.1); applyZoomAndRealign(); });
+  $("#zoomSlider").on("input", function () { setTreeScale(Math.pow(2, this.value / 100)); });
+  $("#zoomReset").on("click", function () { setTreeScale(1.0); });
+
+  // Trackpad pinch arrives as a wheel event with ctrlKey set (Chromium);
+  // a mouse wheel zooms with Ctrl or Cmd held. Plain scrolling still
+  // scrolls. Mouse-wheel notches (deltaY ~100) are clamped so one notch is
+  // a ~35% step rather than a jump, while pinch's small deltas stay smooth.
+  document.getElementById("view-row").addEventListener("wheel", function (e) {
+    if (!(e.ctrlKey || e.metaKey) || !svgInfo) return;
+    e.preventDefault();
+    var delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    delta = Math.max(-30, Math.min(30, delta));
+    setTreeScale(treeScale * Math.exp(-delta * 0.01), {clientX: e.clientX, clientY: e.clientY});
+  }, {passive: false});
+
+  // Export as PDF - the tree exactly as currently drawn (rooting, node
+  // order, colors, tagging marks, dark/light background), at its native
+  // size regardless of zoom; main.js's parasorter:export_pdf does the actual
+  // printing. Exports a clone with the in-app-only bits stripped: search
+  // highlights, and the <title> hover tooltips (which some PDF viewers
+  // would otherwise surface as stray annotations/text).
+  function exportTreePdf() {
+    if (!svgInfo || !svgInfo.svgEl) return;
+    var clone = svgInfo.svgEl.cloneNode(true);
+    clone.removeAttribute('style');
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('width', svgInfo.width);
+    clone.setAttribute('height', svgInfo.height);
+    clone.style.backgroundColor = svgInfo.svgEl.style.backgroundColor;
+    _.each(clone.querySelectorAll('.find-highlight, title'), function (el) { el.parentNode.removeChild(el); });
+
+    var defaultName = (title || 'tree').replace(/[\\/:*?"<>|]+/g, '_');
+    window.api.exportPdf({
+      svg: new XMLSerializer().serializeToString(clone),
+      width: svgInfo.width,
+      height: svgInfo.height,
+      defaultName: defaultName
+    }).catch(function (err) {
+      alert('Could not export PDF: ' + (err && err.message ? err.message : err));
+    });
+  }
+
+  $('#exportPdf').on('click', exportTreePdf);
+  window.menuApi.onExportPdf(exportTreePdf);
+
+  // Print Screen - unlike exportTreePdf, only what's visible right now (at
+  // the current zoom/scroll): the panes below the sticky #header, from the
+  // window's left edge across the tree and as far right as the pane chosen
+  // in #print-screen-modal. 'taxonomy'/'alignment' fall back to the
+  // nearest pane that's actually showing, the same way the modal hides
+  // their options. The modal itself and the floating #status-banners are
+  // hidden before the capture - either would otherwise land in the shot.
+  var printScreenPanes = 'taxonomy'; // last choice, kept for the session
+
+  function isPaneShowing(id) {
+    var $el = $('#' + id);
+    return $el.is(':visible') && $el[0].getBoundingClientRect().width > 0;
+  }
+
+  function openPrintScreenModal() {
+    if (!svgInfo) return;
+    var showing = {tree: true, taxonomy: isPaneShowing('taxonomy-panel'), alignment: isPaneShowing('alignment-panel')};
+    var $modal = $('#print-screen-modal');
+    $modal.find('.print-screen-option').each(function () {
+      var needs = $(this).data('needs');
+      $(this).toggle(!needs || showing[needs]);
+    });
+    // Alignment with no taxonomy pane (standalone mode) still reads as
+    // "tree and alignment", not a taxonomy that isn't there.
+    $modal.find('[data-needs="alignment"]').contents().last()[0].textContent =
+      showing.taxonomy ? ' Tree, taxonomy and alignment' : ' Tree and alignment';
+    var choice = showing[printScreenPanes] ? printScreenPanes : 'tree';
+    $modal.find('input[name="printScreenPanes"][value="' + choice + '"]').prop('checked', true);
+    $modal.css('display', 'flex');
+    $('#print-screen-save').focus();
+  }
+
+  function closePrintScreenModal() {
+    $('#print-screen-modal').hide();
+  }
+
+  function printScreenPdf(panes) {
+    var top = Math.max(0, document.getElementById('header').getBoundingClientRect().bottom);
+    var bottom = Math.min(window.innerHeight, document.getElementById('view-row').getBoundingClientRect().bottom);
+
+    var rightEl;
+    if (panes === 'alignment' && isPaneShowing('alignment-panel')) rightEl = document.getElementById('alignment-panel');
+    else if (panes !== 'tree' && isPaneShowing('taxonomy-panel')) rightEl = document.getElementById('taxonomy-panel');
+    else rightEl = document.getElementById('svg');
+    var right = Math.min(document.documentElement.clientWidth, rightEl.getBoundingClientRect().right);
+
+    var rect = {x: 0, y: Math.round(top), width: Math.round(right), height: Math.round(bottom - top)};
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    var $banners = $('#status-banners');
+    $banners.css('visibility', 'hidden');
+    var defaultName = (title || 'tree').replace(/[\\/:*?"<>|]+/g, '_') + ' (screen)';
+    // Two frames so the closed modal and hidden banners are actually
+    // repainted away before main.js captures the window.
+    requestAnimationFrame(function () { requestAnimationFrame(function () {
+      window.api.printScreen({rect: rect, defaultName: defaultName})
+        .catch(function (err) {
+          alert('Could not print screen to PDF: ' + (err && err.message ? err.message : err));
+        })
+        .then(function () { $banners.css('visibility', ''); });
+    }); });
+  }
+
+  $('#print-screen-save').on('click', function () {
+    printScreenPanes = $('input[name="printScreenPanes"]:checked').val() || 'tree';
+    closePrintScreenModal();
+    printScreenPdf(printScreenPanes);
+  });
+  $('#print-screen-cancel, #print-screen-close').on('click', closePrintScreenModal);
+  $('#print-screen-modal').on('click', function (e) { if (e.target === this) closePrintScreenModal(); });
+  $(document).on('keydown', function (e) {
+    if (e.key === 'Escape' && $('#print-screen-modal').is(':visible')) closePrintScreenModal();
+  });
+
+  $('#printScreen').on('click', openPrintScreenModal);
+  window.menuApi.onPrintScreen(openPrintScreenModal);
 
   // Drag #view-resizer to resize the tree pane; #alignment-panel (flex: 1)
   // just absorbs whatever width neither #svg nor #taxonomy-panel uses.
@@ -1819,6 +2014,7 @@ $(document).ready(function () {
     rect.setAttribute('width', bbox.width + 2);
     rect.setAttribute('height', bbox.height + 2);
     rect.setAttribute('fill', FIND_COLOR);
+    rect.setAttribute('class', 'find-highlight'); // exportTreePdf leaves these out
     textEl.parentNode.insertBefore(rect, textEl);
     return rect;
   }

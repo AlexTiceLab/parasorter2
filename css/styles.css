@@ -99,7 +99,7 @@ body {
    attributes) by default - not stretched to fill its container - so a wide
    tree or a wide alignment panel scrolls horizontally instead of shrinking
    everything down to fit. applyZoom() in scripts.js sets an explicit pixel
-   width on #svg > svg for the +/-/Fit controls. */
+   width on #svg > svg for the zoom slider / pinch zoom. */
 #svg svg {
   display: block;
   height: auto;
@@ -245,11 +245,37 @@ body {
    .btn-success (set by scripts.js) gets a solid accent fill - this covers
    true segmented choices (Unparsed/Parsed, Final/Untrimmed) and a plain
    on/off toggle living in the same kind of group (Reroot on Branch,
-   Increasing/Decreasing node order - each independently toggles off back to
+   Sort Ascending/Sort Descending node order - each independently toggles off back to
    "none" rather than always having one of the two active) equally well,
    since scripts.js only ever adds those classes to whichever button is
-   actually "on" right now. Root at Midpoint and the zoom buttons never get
-   them, so they stay plain, flat cluster buttons. */
+   actually "on" right now. Root at Midpoint never gets
+   them, so it stays a plain, flat cluster button. */
+/* Zoom: a logarithmic range slider plus a % readout that resets to 100%. */
+#zoomControl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#zoomSlider {
+  width: 110px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+#zoomReset {
+  min-width: 48px;
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+}
+
+#zoomReset:hover {
+  color: var(--text);
+}
+
 #header .btn-group {
   background: var(--bg-surface);
   border: 1px solid var(--border);
@@ -916,12 +942,27 @@ body.resizing-names {
   vertical-align: middle;
 }
 
-#reroot-banner {
+/* Fixed, centered stack anchoring #reroot-banner/#concat-banner (the
+   mutually-exclusive "next click means something special" mode banners -
+   see setConcatSelectMode's comment in js/scripts.js) and
+   #duplicate-ortholog-banner (an orthogonal data warning that can be
+   showing at the same time as either mode banner). Each banner sits in
+   this container's normal flow rather than being independently
+   `position: fixed` to the same spot, so more than one can be visible at
+   once without overlapping. */
+#status-banners {
   position: fixed;
   top: 55px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-banner {
   background: var(--warning-bg);
   border: 1px solid var(--warning-border);
   color: var(--warning-fg);
@@ -934,25 +975,8 @@ body.resizing-names {
 }
 
 @keyframes reroot-banner-in {
-  from { opacity: 0; transform: translate(-50%, -4px); }
-  to   { opacity: 1; transform: translate(-50%, 0); }
-}
-
-#concat-banner {
-  position: fixed;
-  top: 55px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 10000;
-  background: var(--warning-bg);
-  border: 1px solid var(--warning-border);
-  color: var(--warning-fg);
-  border-radius: 8px;
-  padding: 4px 12px;
-  font-size: 13px;
-  font-weight: 500;
-  box-shadow: var(--shadow-md);
-  animation: reroot-banner-in .15s ease-out;
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
 .concat-select-mode .tip-label {
@@ -1112,4 +1136,43 @@ body.resizing-names {
 @keyframes rotation {
    from {transform: rotate(0deg);}
    to {transform: rotate(359deg);}
+}
+
+/* Print Screen options (#print-screen-modal) - a small dialog, not the
+   wide .modal-panel the group preview uses. */
+.print-screen-panel {
+  width: 360px;
+  max-width: 90vw;
+}
+
+.print-screen-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.print-screen-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+.print-screen-option {
+  display: block;
+  margin: 0 0 4px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.print-screen-option input {
+  margin-right: 6px;
+}
+
+.modal-footer-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
 }

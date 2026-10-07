@@ -67,8 +67,8 @@
       </div>
 
       <div class="btn-group nav navbar-nav my-2 mr-1" role="group" aria-label="Node order">
-        <button type="button" id="orderNodesAsc" class="btn btn-outline-success" title="Ladderize: smallest clade first at every split">Increasing</button>
-        <button type="button" id="orderNodesDesc" class="btn btn-outline-success" title="Ladderize: largest clade first at every split">Decreasing</button>
+        <button type="button" id="orderNodesAsc" class="btn btn-outline-success" title="Ladderize: smallest clade first at every split">Sort Ascending</button>
+        <button type="button" id="orderNodesDesc" class="btn btn-outline-success" title="Ladderize: largest clade first at every split">Sort Descending</button>
       </div>
 
       <div class="form-check my-2 mr-1" title="Draw branches proportional to their length">
@@ -76,11 +76,13 @@
         <label class="form-check-label small" for="useBranchLengths">Branch lengths</label>
       </div>
 
-      <div class="btn-group nav navbar-nav my-2 mr-1" role="group" aria-label="Zoom">
-        <button type="button" id="zoomIn" class="btn btn-outline-success">+</button>
-        <button type="button" id="zoomFit" class="btn btn-outline-success">Fit</button>
-        <button type="button" id="zoomOut" class="btn btn-outline-success">-</button>
+      <div id="zoomControl" class="my-2 mr-1" title="Zoom (or pinch / Ctrl+scroll over the tree)">
+        <input type="range" id="zoomSlider" min="-332" max="232" step="1" value="0" aria-label="Zoom">
+        <button type="button" id="zoomReset" class="btn btn-sm" title="Reset to 100%">100%</button>
       </div>
+
+      <button type="button" id="exportPdf" class="btn btn-outline-success my-2 mr-1" title="Save the whole tree as a vector PDF" disabled>Export as PDF</button>
+      <button type="button" id="printScreen" class="btn btn-outline-success my-2 mr-1" title="Save just what's visible in the window right now as a PDF" disabled>Print Screen…</button>
 
       <div class="form-check my-2 mr-1" title="Show the alignment next to the tree, ordered to match its leaves">
         <input class="form-check-input" type="checkbox" id="showAlignment" checked>
@@ -109,8 +111,11 @@
     <div id="concat-groups-panel" style="display: none;"></div>
   </div>
 
-  <div id="reroot-banner" style="display: none;">Reroot mode: click a branch to root the tree there.</div>
-  <div id="concat-banner" style="display: none;">Concat select mode: click same-taxon tips to group them for merging later.</div>
+  <div id="status-banners">
+    <div id="reroot-banner" class="status-banner" style="display: none;">Reroot mode: click a branch to root the tree there.</div>
+    <div id="concat-banner" class="status-banner" style="display: none;">Concat select mode: click same-taxon tips to group them for merging later.</div>
+    <div id="duplicate-ortholog-banner" class="status-banner" style="display: none;"></div>
+  </div>
 
   <div id="view-row">
     <div id="svg" title=""></div>
@@ -164,6 +169,31 @@
           <div id="group-preview-names" class="group-preview-names"></div>
         </div>
         <div id="group-preview-conflicts" class="group-preview-conflicts"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Print Screen options (js/scripts.js's openPrintScreenModal) - which
+       of the on-screen panes go into the PDF. Always a left-to-right run
+       starting at the tree, since the capture is one rectangle of the
+       window; options for panes that aren't on screen right now (no
+       taxonomy outside project mode, alignment toggled off) are hidden. -->
+  <div id="print-screen-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-panel print-screen-panel">
+      <div class="modal-header">
+        <span>Print Screen to PDF</span>
+        <button type="button" id="print-screen-close" class="modal-close" title="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="print-screen-hint">Saves what's visible in the window right now, at the current zoom and scroll, as a PDF.</p>
+        <div class="print-screen-label">Include</div>
+        <label class="print-screen-option"><input type="radio" name="printScreenPanes" value="tree"> Tree only</label>
+        <label class="print-screen-option" data-needs="taxonomy"><input type="radio" name="printScreenPanes" value="taxonomy"> Tree and taxonomy</label>
+        <label class="print-screen-option" data-needs="alignment"><input type="radio" name="printScreenPanes" value="alignment"> Tree, taxonomy and alignment</label>
+      </div>
+      <div class="modal-footer-row">
+        <button type="button" id="print-screen-cancel" class="btn btn-outline-secondary btn-sm">Cancel</button>
+        <button type="button" id="print-screen-save" class="btn btn-success btn-sm">Save PDF…</button>
       </div>
     </div>
   </div>

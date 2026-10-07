@@ -10,6 +10,12 @@ contextBridge.exposeInMainWorld("api", {
     // by the main process) or null if the dialog was canceled.
     openTreeDialog: () => ipcRenderer.invoke('parasorter:open_tree_dialog'),
     openAlignmentDialog: () => ipcRenderer.invoke('parasorter:open_alignment_dialog'),
+    // Export as PDF - see main.js's parasorter:export_pdf. Resolves to the
+    // saved file's path, or null if the save dialog was canceled.
+    exportPdf: (opts) => ipcRenderer.invoke('parasorter:export_pdf', opts),
+    // Print Screen - see main.js's parasorter:print_screen. Same resolution
+    // as exportPdf.
+    printScreen: (opts) => ipcRenderer.invoke('parasorter:print_screen', opts),
 });
 
 contextBridge.exposeInMainWorld("modules", {
@@ -34,6 +40,8 @@ contextBridge.exposeInMainWorld("sqliteApi", require('./sqlite-backend.js').crea
 
 contextBridge.exposeInMainWorld('menuApi', {
     onOpenProject: (cb) => ipcRenderer.on('menu:open-project', () => cb()),
+    onExportPdf: (cb) => ipcRenderer.on('menu:export-pdf', () => cb()),
+    onPrintScreen: (cb) => ipcRenderer.on('menu:print-screen', () => cb()),
     onFind: (cb) => ipcRenderer.on('menu:find', () => cb()),
     onRootMidpoint: (cb) => ipcRenderer.on('menu:root-midpoint', () => cb()),
     onToggleRerootMode: (cb) => ipcRenderer.on('menu:toggle-reroot-mode', () => cb()),
