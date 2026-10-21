@@ -134,6 +134,15 @@ const template = [
             click: () => sendToFocusedWindow('menu:order-nodes-none')
           }
         ]
+      },
+      {
+        type: 'separator'
+      },
+      {
+        id: "expand-all",
+        label: "Expand All Collapsed Clades",
+        accelerator: "CmdOrCtrl+Shift+X",
+        click: () => sendToFocusedWindow('menu:expand-all')
       }
     ]
   },

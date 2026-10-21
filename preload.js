@@ -49,4 +49,5 @@ contextBridge.exposeInMainWorld('menuApi', {
     onOrderNodesAsc: (cb) => ipcRenderer.on('menu:order-nodes-asc', () => cb()),
     onOrderNodesDesc: (cb) => ipcRenderer.on('menu:order-nodes-desc', () => cb()),
     onOrderNodesNone: (cb) => ipcRenderer.on('menu:order-nodes-none', () => cb()),
+    onExpandAll: (cb) => ipcRenderer.on('menu:expand-all', () => cb()),
 });

@@ -996,6 +996,37 @@ body.resizing-names {
   stroke-width: 3 !important;
 }
 
+/* Internal-node collapse handles (TreeRenderer) - faint until hovered so
+   they don't clutter the tree, but still a generous click target. Off in
+   reroot mode, where a click in the tree should only ever mean "reroot". */
+#svg .collapse-handle {
+  cursor: pointer;
+  fill-opacity: 0.15;
+  transition: fill-opacity 0.1s;
+}
+
+#svg .collapse-handle:hover {
+  fill-opacity: 1;
+  stroke: #ff9632 !important;
+  stroke-width: 2px !important;
+}
+
+#svg .collapsed-clade,
+#svg .suspicious-clade-flag.clickable {
+  cursor: pointer;
+}
+
+#svg .collapsed-clade:hover path {
+  stroke: #ff9632 !important;
+  stroke-width: 2px !important;
+}
+
+.reroot-mode .collapse-handle,
+.reroot-mode .collapsed-clade,
+.reroot-mode .suspicious-clade-flag.clickable {
+  pointer-events: none;
+}
+
 /* The two per-mode toolbar groups (#project-only-controls,
    #standalone-only-controls) chooseMode() switches between - plain
    (non-!important) so .mode-hidden below, also plain, reliably beats it

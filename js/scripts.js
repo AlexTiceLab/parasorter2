@@ -184,6 +184,18 @@ var suppressModeChangeTracking = false;
 // lengths toggle.
 var nodeOrder = 'none';
 
+// Collapsed clades, keyed by TreeModel.annotateCladeKeys's cladeKey (the
+// clade's sorted tip names) rather than a node index, so - like nodeOrder -
+// a collapse survives every re-render that keeps the clade intact
+// (ladderizing, branch lengths, rerooting elsewhere). A key whose clade
+// no longer exists under the current rooting just matches nothing until
+// it does again. Display-only and per gene: reset on every gene load.
+var collapsedClades = new Set();
+// Tip -> Higher Taxonomy name for every colored tip (the same tips
+// colorMap colors), so a collapsed row can name the groups it's made of -
+// see TreeRenderer.summarizeClade. Rebuilt per gene alongside colorMap.
+var cladeGroupMap = new Map();
+
 // Re-runs the always-visible search bar's find against the freshly-drawn
 // #svg (set to runFind once the find bar is wired up, inside the
 // $(document).ready block below - that's also where $findInput etc. live,
@@ -774,6 +786,21 @@ function onBranchClick(parentNode, childNode) {
   setRerootMode(false);
 }
 
+// Fired by TreeRenderer for an internal node's collapse handle (collapse)
+// or a collapsed row (expand) - see collapsedClades.
+function toggleCollapse(cladeKey) {
+  if (!cladeKey) return;
+  if (collapsedClades.has(cladeKey)) collapsedClades.delete(cladeKey);
+  else collapsedClades.add(cladeKey);
+  renderFromGraph();
+}
+
+function expandAllClades() {
+  if (collapsedClades.size === 0) return;
+  collapsedClades.clear();
+  renderFromGraph();
+}
+
 function renderFromGraph() {
   if (!graph) return;
 
@@ -786,6 +813,22 @@ function renderFromGraph() {
 
   var rooted = window.TreeModel.getRootedTree(graph, graph.rootIdx);
   if (nodeOrder !== 'none') window.TreeModel.ladderize(rooted, nodeOrder);
+
+  // Marks the outermost node matching each collapsed clade - anything
+  // nested inside an already-collapsed one stays remembered (collapsedClades
+  // keeps it) for when the outer one is expanded again. Never the root.
+  window.TreeModel.annotateCladeKeys(rooted);
+  var anyCollapsed = false;
+  (function markCollapsed(node, isRoot) {
+    if (!isRoot && node.cladeKey && collapsedClades.has(node.cladeKey)) {
+      node.collapsed = true;
+      anyCollapsed = true;
+      return;
+    }
+    (node.children || []).forEach(function (c) { markCollapsed(c, false); });
+  })(rooted, true);
+  $('#expandAll').prop('disabled', !anyCollapsed);
+
   var layout = window.TreeLayout.computeLayout(rooted, {useBranchLengths: useBranchLengths});
 
   if (useBranchLengths && layout.maxX === 0) {
@@ -804,6 +847,8 @@ function renderFromGraph() {
     suspiciousClades: suspiciousClades,
     onBranchClick: onBranchClick,
     onTipClick: onConcatTipClick,
+    onToggleCollapse: toggleCollapse,
+    cladeGroupMap: cladeGroupMap,
     concatVisual: concatVisual,
     darkMode: darkMode,
     enableTagging: appMode === 'project'
@@ -832,7 +877,21 @@ function renderFromGraph() {
 function renderTaxonomyPanel(layoutRoot) {
   var rows = [];
   (function walk(node) {
-    if (!node.children || node.children.length === 0) {
+    if (node.collapsed) {
+      // One row for the whole collapsed clade, described the same way the
+      // tree's own collapsed row is (TreeRenderer.summarizeClade): its
+      // shared color, or stripes of each color in it.
+      var summary = window.TreeRenderer.summarizeClade(node.leafNames, colorMap, cladeGroupMap);
+      var anyColored = summary.entries.some(function (e) { return e.color; });
+      var neutral = window.TreeRenderer.neutralCladeColor(darkMode);
+      rows.push({
+        name: null,
+        label: summary.label,
+        y: (window.TreeRenderer.TOP_MARGIN + window.TreeRenderer.RULER_HEIGHT + node.y * window.TreeRenderer.ROW_HEIGHT) * treeScale,
+        color: summary.color,
+        stripes: anyColored && !summary.color ? summary.entries.map(function (e) { return e.color || neutral; }) : null
+      });
+    } else if (!node.children || node.children.length === 0) {
       // Same taxon color TreeRenderer paints this leaf's own row
       // background with (colorMap.get(node.name) - see its computeColors),
       // except for a paralog display label, which TreeRenderer always
@@ -895,7 +954,17 @@ function renderAlignmentPanel(layoutRoot) {
 
   var rows = [];
   (function walk(node) {
-    if (!node.children || node.children.length === 0) {
+    if (node.collapsed) {
+      // A collapsed clade has no one sequence to show - just a labeled,
+      // empty row (name null matches nothing in alignmentSeqs) keeping
+      // every row below it lined up with the tree.
+      rows.push({
+        name: null,
+        displayName: '▸ ' + window.TreeRenderer.summarizeClade(node.leafNames, colorMap, cladeGroupMap).label,
+        displayKind: 'collapsed',
+        y: (window.TreeRenderer.TOP_MARGIN + node.y * window.TreeRenderer.ROW_HEIGHT) * treeScale
+      });
+    } else if (!node.children || node.children.length === 0) {
       var displayEntry = displayLabelMap.get(node.name);
       rows.push({
         name: node.name,
@@ -1274,6 +1343,12 @@ async function loadProjectGeneAtIndex(idx, done) {
 
   var tipNames = graph.nodes.filter(function (n) { return n.isLeaf; }).map(function (n) { return n.name; });
   colorMap = window.Project.buildColorMap(tipNames, dbTaxa, inputTaxa, taxonomyColors);
+  cladeGroupMap = new Map();
+  colorMap.forEach(function (color, tip) {
+    var resolved = window.Project.resolveTip(tip, dbTaxa, inputTaxa);
+    if (resolved && resolved.info.higherTaxonomy) cladeGroupMap.set(tip, resolved.info.higherTaxonomy);
+  });
+  collapsedClades = new Set(); // collapses are per gene - see its declaration
   tooltipMap = window.Project.buildTooltipMap(tipNames, dbTaxa, inputTaxa);
   taxonomyLabelMap = window.Project.buildTaxonomyLabelMap(tipNames, dbTaxa, inputTaxa);
   // Always computed on a midpoint-rooted copy internally (see
@@ -1420,6 +1495,7 @@ async function loadStandaloneTree() {
 
   graph = window.TreeModel.buildGraphFromNested(nested);
   elements = {};
+  collapsedClades = new Set();
   standaloneTreePath = result.path;
   title = window.modules.path.basename(result.path);
   // A currently-loaded alignment stays loaded (still row-matched by tip name
@@ -1588,6 +1664,8 @@ $(document).ready(function () {
   $('#orderNodesDesc').on("click", function () {
     setNodeOrder(nodeOrder === 'desc' ? 'none' : 'desc');
   });
+
+  $('#expandAll').on("click", expandAllClades);
 
   $('#concatSelectModeToggle').on("click", function () {
     setConcatSelectMode(!concatSelectMode);
@@ -2039,8 +2117,11 @@ $(document).ready(function () {
 
     if (text.length < 2) { $findCount.text(''); return; }
 
-    $('#svg text.tip-label').each(function () {
-      if ($(this).text().toLowerCase().indexOf(text) !== -1) {
+    // A collapsed row matches if any tip hidden inside it does - see
+    // TreeRenderer's data-search attribute on .collapsed-label.
+    $('#svg text.tip-label, #svg text.collapsed-label').each(function () {
+      var haystack = this.getAttribute('data-search') || $(this).text();
+      if (haystack.toLowerCase().indexOf(text) !== -1) {
         findMatches.push(this);
         findRects.push(highlightMatch(this));
       }
@@ -2094,5 +2175,6 @@ $(document).ready(function () {
   window.menuApi.onOrderNodesAsc(function () { setNodeOrder('asc'); });
   window.menuApi.onOrderNodesDesc(function () { setNodeOrder('desc'); });
   window.menuApi.onOrderNodesNone(function () { setNodeOrder('none'); });
+  window.menuApi.onExpandAll(expandAllClades);
   window.menuApi.onToggleConcatSelectMode(function () { setConcatSelectMode(!concatSelectMode); });
 });

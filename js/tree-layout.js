@@ -16,9 +16,24 @@ window.TreeLayout = (function () {
 
     let nextY = 0;
 
+    // A node marked `collapsed` (see js/scripts.js's renderFromGraph)
+    // takes a single row, like a tip - everything below it shares that
+    // row's y, so anything still keyed off a hidden tip's position (the
+    // suspicious-clade boxes, say) lands on the collapsed row instead.
+    function setSubtreeY(node, y) {
+      node.y = y;
+      (node.children || []).forEach(c => setSubtreeY(c, y));
+    }
+
     function assignY(node) {
       if (!node.children || node.children.length === 0) {
         node.y = nextY;
+        nextY += 1;
+        return;
+      }
+
+      if (node.collapsed) {
+        setSubtreeY(node, nextY);
         nextY += 1;
         return;
       }
@@ -40,14 +55,16 @@ window.TreeLayout = (function () {
     assignY(root);
     assignX(root, 0);
 
+    // maxX still walks into collapsed clades - their triangle reaches out
+    // to the clade's own farthest tip, so the canvas needs room for it.
     let maxX = 0;
-    let tipCount = 0;
     (function walk(node) {
       maxX = Math.max(maxX, node.x);
-      if (!node.children || node.children.length === 0) tipCount += 1;
       (node.children || []).forEach(walk);
     })(root);
 
+    // tipCount here is visible rows (a collapsed clade counts as one).
+    const tipCount = nextY;
     return { root, tipCount, maxX, maxY: Math.max(0, tipCount - 1) };
   }
 

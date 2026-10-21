@@ -126,6 +126,31 @@ window.TypeSelector = function TypeSelector() {
   return me;
 };
 
+// Stand-in for a TypeSelector on a tip hidden inside a collapsed clade:
+// holds the tip's o/p/d mode with nothing drawn, so everything in
+// js/scripts.js that reads or writes elements[tip].type_selector
+// (snapshotState/restoreState, autosave, Unparsed/Parsed loads, the
+// duplicate-ortholog banner) keeps working for it exactly as if it were
+// on screen - collapsing a clade never drops its tips' decisions.
+window.HiddenTypeSelector = function HiddenTypeSelector() {
+  var me = {
+    mode: null,
+    changeMode: function (new_mode) {
+      if (![null, 'o', 'p', 'd'].includes(new_mode)) {
+        console.log("error with mode: " + new_mode);
+        return;
+      }
+      me.mode = new_mode;
+      if (typeof window.onTaxonModeChanged === 'function') {
+        window.onTaxonModeChanged();
+      }
+    },
+    redrawMark: function () {},
+    remove: function () {}
+  };
+  return me;
+};
+
 window.TreeRenderer = (function () {
   var LEFT_MARGIN = 20;
   var TOP_MARGIN = 20;
@@ -153,6 +178,50 @@ window.TreeRenderer = (function () {
   // ortholog for that taxon - bold those labels to flag them.
   var PUTATIVE_ORTHOLOG_RE = /_q1[nc]$/i;
 
+  // Width of each diagonal stripe in a mixed-color collapsed clade.
+  var STRIPE_WIDTH = 6;
+
+  // Fill for a collapsed clade's uncolored tips - its own stripe in a mixed
+  // clade, or the whole triangle when nothing in it has a color at all.
+  function neutralCladeColor(darkMode) { return darkMode ? '#4a4a4e' : '#d9d9d9'; }
+
+  // Summarizes a collapsed clade's tips by their tree_colors.tsv color -
+  // shared by the tree itself and js/scripts.js's taxonomy/alignment panel
+  // rows, so all three describe a collapsed row the same way. groupMap
+  // (tip -> Higher Taxonomy name, only for colored tips) supplies the
+  // names shown in the label. Returns:
+  //   count:   total tips in the clade
+  //   entries: [{color (null = uncolored), groups: [name, ...], count}],
+  //            largest first
+  //   color:   the one shared color if every tip has it (monophyletic for
+  //            that color), else null
+  //   label:   e.g. "Opisthokonta (12)" or "Opisthokonta / Amoebozoa / other (12)"
+  function summarizeClade(leafNames, colorMap, groupMap) {
+    var byColor = new Map();
+    leafNames.forEach(function (name) {
+      var color = colorMap.get(name) || null;
+      var entry = byColor.get(color);
+      if (!entry) { entry = {color: color, groups: [], count: 0}; byColor.set(color, entry); }
+      entry.count += 1;
+      var group = groupMap && groupMap.get(name);
+      if (group && entry.groups.indexOf(group) === -1) entry.groups.push(group);
+    });
+
+    var entries = Array.from(byColor.values()).sort(function (a, b) { return b.count - a.count; });
+    var mono = entries.length === 1 && entries[0].color ? entries[0].color : null;
+    var anyColored = entries.some(function (e) { return e.color; });
+    var names = anyColored
+      ? entries.map(function (e) { return e.color ? (e.groups.join('/') || 'colored') : 'other'; }).join(' / ')
+      : 'collapsed';
+
+    return {
+      count: leafNames.length,
+      entries: entries,
+      color: mono,
+      label: names + ' (' + leafNames.length + ')'
+    };
+  }
+
   function render(containerEl, layout, options) {
     options = options || {};
     var colorMap = options.colorMap || new Map();
@@ -175,6 +244,14 @@ window.TreeRenderer = (function () {
     // already uses for rerootMode.
     var concatVisual = options.concatVisual || new Map();
     var onTipClick = options.onTipClick || function () {};
+    // Collapsing: nodes marked `collapsed` (by js/scripts.js's
+    // renderFromGraph, from its cladeKey - see TreeModel.annotateCladeKeys)
+    // draw as one triangle row; onToggleCollapse(cladeKey) fires from an
+    // internal node's handle (to collapse) or a collapsed row (to expand).
+    // cladeGroupMap names the colors in a collapsed row's label - see
+    // summarizeClade.
+    var onToggleCollapse = options.onToggleCollapse || function () {};
+    var cladeGroupMap = options.cladeGroupMap || new Map();
     var darkMode = !!options.darkMode;
     // Standalone mode has no project database to save ortholog/paralog/
     // delete decisions into (js/scripts.js only ever passes false there),
@@ -230,6 +307,123 @@ window.TreeRenderer = (function () {
 
     computeColors(layout.root);
 
+    // Records each node's parent and, for anything inside a collapsed
+    // clade, which collapsed node hides it (_hiddenBy) - the suspicious-
+    // clade pass below needs both to move a hidden anchor onto the
+    // collapsed row that's actually on screen.
+    (function markHidden(node, parent, hiddenBy) {
+      node._parent = parent;
+      node._hiddenBy = hiddenBy;
+      var childHiddenBy = hiddenBy || (node.collapsed ? node : null);
+      (node.children || []).forEach(function (c) { markHidden(c, node, childHiddenBy); });
+    })(layout.root, null, null);
+
+    function maxSubtreeX(node) {
+      return (node.children || []).reduce(function (m, c) { return Math.max(m, maxSubtreeX(c)); }, node.x);
+    }
+
+    // Diagonal-stripe <pattern>s for mixed-color collapsed clades, one per
+    // distinct color list, built into this render's own <defs> (ids only
+    // need to be unique within this one SVG - every render starts a fresh
+    // one, see containerEl.innerHTML = '' above).
+    var defsEl = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    svgEl.appendChild(defsEl);
+    var stripePatterns = new Map();
+    function stripeFill(colors) {
+      var key = colors.join('|');
+      if (stripePatterns.has(key)) return stripePatterns.get(key);
+
+      var id = 'clade-stripes-' + stripePatterns.size;
+      var size = STRIPE_WIDTH * colors.length;
+      var pattern = document.createElementNS('http://www.w3.org/2000/svg', 'pattern');
+      pattern.setAttribute('id', id);
+      pattern.setAttribute('patternUnits', 'userSpaceOnUse');
+      pattern.setAttribute('width', size);
+      pattern.setAttribute('height', size);
+      pattern.setAttribute('patternTransform', 'rotate(45)');
+      colors.forEach(function (c, i) {
+        var stripe = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        stripe.setAttribute('x', i * STRIPE_WIDTH);
+        stripe.setAttribute('y', 0);
+        stripe.setAttribute('width', STRIPE_WIDTH);
+        stripe.setAttribute('height', size);
+        stripe.setAttribute('fill', c);
+        pattern.appendChild(stripe);
+      });
+      defsEl.appendChild(pattern);
+
+      var fill = 'url(#' + id + ')';
+      stripePatterns.set(key, fill);
+      return fill;
+    }
+
+    // A collapsed clade: a triangle from the clade's own node out to its
+    // farthest tip (FigTree's convention), followed by a label row. Colored
+    // solid when every tip shares one tree_colors.tsv color, striped with
+    // each color present (largest share first, uncolored tips as a neutral
+    // stripe) when they don't, and plain neutral when none are colored.
+    // The label carries the same full-row band leaf labels do, in the same
+    // fill. Clicking any of it expands the clade again.
+    function drawCollapsed(node, x, y) {
+      var summary = summarizeClade(node.leafNames, colorMap, cladeGroupMap);
+      var anyColored = summary.entries.some(function (e) { return e.color; });
+      var neutral = neutralCladeColor(darkMode);
+      var fill = summary.color
+        || (anyColored ? stripeFill(summary.entries.map(function (e) { return e.color || neutral; })) : neutral);
+
+      var tipX = Math.max(LEFT_MARGIN + maxSubtreeX(node) * xUnitWidth, x + 14);
+      var half = ROW_HEIGHT / 2 - 2;
+
+      var triangle = svg.path('M ' + x + ',' + y + ' L ' + tipX + ',' + (y - half) + ' L ' + tipX + ',' + (y + half) + ' Z');
+      triangle.attr({fill: fill, stroke: node._color || branchDefaultColor, strokeWidth: 1.2, strokeLinejoin: 'round'});
+
+      var label = svg.text(tipX + 8, y + 4, summary.label);
+      label.attr({fontSize: 12, fontFamily: 'monospace', fontStyle: 'italic', fill: anyColored ? '#000' : textColor});
+      label.node.classList.add('collapsed-label');
+      // Stripes can put the label over a dark band and a light one in the
+      // same word - a white halo keeps it readable on either.
+      if (anyColored && !summary.color) {
+        label.attr({stroke: '#fff', strokeWidth: 3, strokeLinejoin: 'round', 'paint-order': 'stroke'});
+      }
+      // What the find bar matches against (see js/scripts.js's runFind) -
+      // every hidden tip's raw and displayed name, so a search still finds
+      // a tip tucked inside a collapsed clade.
+      label.node.setAttribute('data-search', node.leafNames.map(function (name) {
+        var d = displayLabelMap.get(name);
+        return name + (d ? '\n' + d.text : '');
+      }).join('\n'));
+
+      var band = null;
+      if (anyColored) {
+        band = svg.rect(tipX + 4, y - ROW_HEIGHT / 2, Math.max(width - LEFT_MARGIN - (tipX + 4), 0), ROW_HEIGHT);
+        band.attr({fill: fill});
+        band.node.classList.add('tip-label-bg');
+        label.before(band);
+      }
+
+      var tooltip = node.leafNames.length + ' tips collapsed - click to expand\n'
+        + summary.entries.map(function (e) {
+          return '  ' + (e.color ? (e.groups.join('/') || e.color) : 'uncolored') + ': ' + e.count;
+        }).join('\n');
+      var group = svg.group(triangle, label);
+      group.node.classList.add('collapsed-clade');
+      addTitle(group.node, tooltip);
+      if (band) { band.node.classList.add('collapsed-clade'); addTitle(band.node, tooltip); }
+      [group, band].forEach(function (el) {
+        if (el) el.click(function () { onToggleCollapse(node.cladeKey); });
+      });
+
+      // Hidden tips keep an elements entry (with a HiddenTypeSelector -
+      // see its own comment) so their tagging state survives the collapse;
+      // a concat-grouped tip has no individual tagging state either way.
+      node.leafNames.forEach(function (name) {
+        var concatInfo = concatVisual.get(name) || null;
+        var hiddenSelector = enableTagging && !(concatInfo && concatInfo.color) ? window.HiddenTypeSelector() : null;
+        elements[name] = {element: null, type_selector: hiddenSelector, klass: '', hidden: true};
+        leafY[name] = y;
+      });
+    }
+
     function draw(node, parent) {
       var x = px(node), y = py(node);
       var color = node._color || branchDefaultColor;
@@ -240,6 +434,11 @@ window.TreeRenderer = (function () {
         line.attr({stroke: color, strokeWidth: 1.5});
         line.node.classList.add('branch-line');
         line.click(function () { onBranchClick(parent, node); });
+      }
+
+      if (node.collapsed) {
+        drawCollapsed(node, x, y);
+        return;
       }
 
       if (node.children && node.children.length) {
@@ -260,6 +459,18 @@ window.TreeRenderer = (function () {
         }
 
         node.children.forEach(function (child) { draw(child, node); });
+
+        // Collapse handle - drawn after the children so it sits on top of
+        // their branch lines. Mostly invisible until hovered (see
+        // css/styles.css's .collapse-handle). Not on the root: collapsing
+        // the whole tree into one row isn't useful.
+        if (parent) {
+          var handle = svg.circle(x, y, 4);
+          handle.attr({fill: color, stroke: 'none'});
+          handle.node.classList.add('collapse-handle');
+          addTitle(handle.node, 'Click to collapse this clade (' + node.leafNames.length + ' tips)');
+          handle.click(function () { onToggleCollapse(node.cladeKey); });
+        }
       } else {
         // The rendered text is node.name's own display label when it has
         // one (an established database taxon, one of its paralogs, or a
@@ -416,8 +627,14 @@ window.TreeRenderer = (function () {
     // values out from under it. Clades whose anchor is null (split across
     // the current root) drop out here, and so are skipped by the drawing
     // pass below as well.
+    // An anchor hidden inside a collapsed clade gets drawn on that
+    // collapsed row instead - its real position isn't on screen.
     var cladeAnchors = suspiciousClades.map(function (clade) {
-      return {clade: clade, anchor: findCladeAnchor(layout.root, new Set(clade.leaves))};
+      var anchor = findCladeAnchor(layout.root, new Set(clade.leaves));
+      if (anchor && anchor.node._hiddenBy) {
+        anchor = {node: anchor.node._hiddenBy, parent: anchor.node._hiddenBy._parent};
+      }
+      return {clade: clade, anchor: anchor};
     }).filter(function (entry) { return entry.anchor; });
     var flaggedNodes = new Set(cladeAnchors.map(function (entry) { return entry.anchor.node; }));
 
@@ -481,6 +698,13 @@ window.TreeRenderer = (function () {
 
       var flag = svg.group(triangle, bang);
       flag.node.classList.add('suspicious-clade-flag');
+      // The flag sits right on top of its node's collapse handle, so it
+      // takes over that job - clicking it collapses (or expands) the node.
+      if (anchor.parent && anchor.node.cladeKey) {
+        flag.node.classList.add('clickable');
+        tooltip += anchor.node.collapsed ? ' - click to expand' : ' - click to collapse';
+        flag.click(function () { onToggleCollapse(anchor.node.cladeKey); });
+      }
       addTitle(flag.node, tooltip);
     });
 
@@ -491,5 +715,14 @@ window.TreeRenderer = (function () {
   // alignment panel) can place their own rows at the exact same pixel
   // position as the matching tree leaf, without duplicating these
   // constants.
-  return {render: render, ROW_HEIGHT: ROW_HEIGHT, TOP_MARGIN: TOP_MARGIN, RULER_HEIGHT: RULER_HEIGHT};
+  // summarizeClade/neutralCladeColor are exposed so the taxonomy and
+  // alignment panels describe a collapsed row the same way the tree does.
+  return {
+    render: render,
+    summarizeClade: summarizeClade,
+    neutralCladeColor: neutralCladeColor,
+    ROW_HEIGHT: ROW_HEIGHT,
+    TOP_MARGIN: TOP_MARGIN,
+    RULER_HEIGHT: RULER_HEIGHT
+  };
 })();

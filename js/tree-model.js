@@ -217,11 +217,30 @@ window.TreeModel = (function () {
     visit(root);
   }
 
+  // Gives every internal node of a rooted tree a `cladeKey` - its sorted
+  // descendant tip names, joined - and every node a `leafNames` array.
+  // Keyed on the tip set rather than node.idx so a collapsed clade (see
+  // js/scripts.js's collapsedClades) stays collapsed across anything that
+  // rebuilds the rooted tree without changing that clade's membership:
+  // ladderizing, the branch-lengths toggle, and re-rooting outside it.
+  function annotateCladeKeys(root) {
+    (function visit(node) {
+      if (!node.children || node.children.length === 0) {
+        node.leafNames = [node.name];
+        return;
+      }
+      node.children.forEach(visit);
+      node.leafNames = [].concat.apply([], node.children.map(c => c.leafNames));
+      node.cladeKey = node.leafNames.slice().sort().join('\n');
+    })(root);
+  }
+
   return {
     buildGraphFromNested,
     getRootedTree,
     rerootOnEdge,
     midpointRoot,
-    ladderize
+    ladderize,
+    annotateCladeKeys
   };
 })();
