@@ -5,8 +5,8 @@
 // See README.md's "Project databases" section for the schema this reads/
 // writes: the `files` table whatever builds a project directly writes
 // (its `content` column is gzip-compressed - see filesRead/filesWrite
-// below for why and exactly how), and the `tagging`/`concat_groups`
-// tables this module owns itself.
+// below for why and exactly how), and the `tagging`/`concat_groups`/
+// `concat_sequences` tables this module owns itself.
 //
 // Every function here takes/returns only plain data (numbers, strings,
 // booleans, arrays/objects of those) - never a live DatabaseSync instance
@@ -35,9 +35,9 @@ function createSqliteApi(deps) {
 )`;
 
     // Which same-taxon tips a gene's Concat Select mode has grouped
-    // together, marked to be collapsed into one composite sequence later
-    // (js/scripts.js's onConcatTipClick) - bookkeeping only, no merged
-    // sequence is computed or written anywhere yet. One live record per
+    // together, marked to be collapsed into one composite sequence
+    // (js/scripts.js's onConcatTipClick) - the merged sequence itself
+    // lives in `concat_sequences` below. One live record per
     // gene (unlike `tagging`, there's no unparsed/parsed distinction
     // here) - group_id only needs to be unique within a gene, not across
     // the whole project. `mode` is which slot the group's eventual merged
@@ -52,6 +52,22 @@ function createSqliteApi(deps) {
   group_id INTEGER NOT NULL,
   mode     TEXT NOT NULL DEFAULT 'o' CHECK (mode IN ('o', 'p')),
   PRIMARY KEY (gene_id, tip)
+)`;
+
+    // Each concat group's merged sequence (js/alignment.js's
+    // mergeGroupSequence against the gene's untrimmed .aln alignment,
+    // ungapped), rewritten by js/scripts.js's saveConcatSequences
+    // whenever a gene's groups change - this is what downstream tools
+    // (PhyloFisher's parasorter_compat.py to_tsv) put into the database.
+    // `tips` is the newline-joined member list, in priority order, the
+    // sequence was merged from, so a reader can tell a row is stale if it
+    // no longer matches the group's rows in `concat_groups`.
+    const CONCAT_SEQUENCES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS concat_sequences (
+  gene_id  TEXT NOT NULL,
+  group_id INTEGER NOT NULL,
+  tips     TEXT NOT NULL,
+  sequence TEXT NOT NULL,
+  PRIMARY KEY (gene_id, group_id)
 )`;
 
     function requireDb(id) {
@@ -96,6 +112,7 @@ function createSqliteApi(deps) {
             db.exec(TAGGING_TABLE_SQL); // self-provisioned - see README.md
             db.exec(CONCAT_GROUPS_TABLE_SQL); // self-provisioned, same as TAGGING_TABLE_SQL above
             ensureConcatGroupsModeColumn(db); // upgrades a table from before `mode` existed
+            db.exec(CONCAT_SEQUENCES_TABLE_SQL); // self-provisioned, same as TAGGING_TABLE_SQL above
 
             const id = nextDatabaseId++;
             openDatabases.set(id, db);
@@ -227,6 +244,25 @@ function createSqliteApi(deps) {
                     'INSERT INTO concat_groups (gene_id, tip, group_id, mode) VALUES (?, ?, ?, ?)'
                 );
                 rows.forEach((r) => insert.run(geneId, r.tip, r.group_id, r.mode));
+                db.exec('COMMIT');
+            } catch (err) {
+                try { db.exec('ROLLBACK'); } catch (_e2) { /* nothing to roll back */ }
+                throw err;
+            }
+        },
+
+        // Wholesale replaces this gene's merged sequences with `rows`
+        // ([{group_id, tips: [tip, ...], sequence}, ...]) inside one
+        // transaction - same semantics as concatGroupsSet.
+        concatSequencesSet(id, geneId, rows) {
+            const db = requireDb(id);
+            db.exec('BEGIN');
+            try {
+                db.prepare('DELETE FROM concat_sequences WHERE gene_id = ?').run(geneId);
+                const insert = db.prepare(
+                    'INSERT INTO concat_sequences (gene_id, group_id, tips, sequence) VALUES (?, ?, ?, ?)'
+                );
+                rows.forEach((r) => insert.run(geneId, r.group_id, r.tips.join('\n'), r.sequence));
                 db.exec('COMMIT');
             } catch (err) {
                 try { db.exec('ROLLBACK'); } catch (_e2) { /* nothing to roll back */ }

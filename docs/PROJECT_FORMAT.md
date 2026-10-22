@@ -102,11 +102,32 @@ record per gene, unlike `tagging`'s unparsed/parsed pair. `mode` was
 added after this table's initial introduction - ParaSorter upgrades an
 existing `concat_groups` table missing the column the next time it opens
 that database (`ALTER TABLE ... ADD COLUMN`), defaulting any rows
-written before then to `'o'`. Nothing downstream reads this table yet.
-ParaSorter can compute and preview a group's merged/chimeric sequence
-in-app from it (the **Preview** button), but that's still
-read-only - no merged sequence is written or exported anywhere in this
-app yet.
+written before then to `'o'`.
+
+**`concat_sequences`** - not required from whatever builds the project.
+ParaSorter creates it itself and rewrites a gene's rows every time that
+gene's `concat_groups` change (and again whenever a gene with groups is
+opened, to backfill older projects):
+
+```sql
+CREATE TABLE concat_sequences (
+  gene_id  TEXT NOT NULL,
+  group_id INTEGER NOT NULL,  -- matches concat_groups.group_id
+  tips     TEXT NOT NULL,     -- the member tips merged, newline-joined, in priority order
+  sequence TEXT NOT NULL,     -- the merged sequence, ungapped
+  PRIMARY KEY (gene_id, group_id)
+);
+```
+
+`sequence` is exactly what the **Preview** button shows as "Merged
+result" (js/alignment.js's `mergeGroupSequence`, run against the gene's
+untrimmed `.aln` alignment), with gaps removed. A group whose merge can't
+be computed (the gene has no `.aln`, or a member tip is missing from it)
+has no row. Because the write is asynchronous, a reader should treat a
+row as stale if its `tips` no longer matches that group's rows in
+`concat_groups` (in `rowid` order). PhyloFisher's
+`parasorter_compat.py to_tsv` reads this table to add the merged
+sequences to the database.
 
 
 ## Expected file layout inside the `files` table

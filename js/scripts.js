@@ -460,8 +460,9 @@ function restoreState(snapshot) {
 // place). A tip with no resolvable taxon at all can't be grouped - there's
 // nothing to key the "same taxon" check against.
 //
-// This only ever records WHICH tips are meant to collapse together - no
-// merged/chimeric sequence is computed or written here or anywhere yet.
+// This only records WHICH tips are meant to collapse together - the
+// merged/chimeric sequence itself is computed and written separately, by
+// saveConcatSequences.
 function onConcatTipClick(tipName) {
   if (!concatSelectMode) return;
 
@@ -572,8 +573,8 @@ function onGroupPreviewClick(group, taxonLabel, $btn) {
 // least one member has a real residue, renumbered accordingly (the ruler
 // and the conflict list below both use this collapsed numbering, so they
 // stay in sync with each other). This only affects what's displayed;
-// mergeGroupSequence's own result (what would actually get written) is
-// untouched.
+// mergeGroupSequence's own result (what saveConcatSequences actually
+// writes) is untouched.
 var GROUP_PREVIEW_MERGED_ROW = '__merged__'; // synthetic seqMap/row key for the extra "Merged result" row below - not a real tip name a FASTA header could ever produce
 function showGroupPreview(group, taxonLabel, seqMap) {
   var result = window.Alignment.mergeGroupSequence(group.tips, seqMap);
@@ -654,6 +655,46 @@ function saveConcatGroupsForCurrentGene() {
   var gene = projectGenes[projectGeneIndex];
   if (!gene || !concatGroupsStore) return;
   concatGroupsStore.save(gene.id, concatGroups);
+  saveConcatSequences(gene, concatGroups);
+}
+
+// Rewrites `gene`'s rows in the project's `concat_sequences` table: one
+// merged sequence per group in `groups`, merged against the untrimmed
+// (.aln) alignment exactly as the Preview button does (see
+// onGroupPreviewClick for why untrimmed), ungapped. This is what
+// PhyloFisher's parasorter_compat.py to_tsv adds to the database. A
+// group whose merge can't be computed (no .aln for this gene, or a
+// member missing from it) just gets no row - to_tsv reports it.
+//
+// Reading the .aln is async, so saves are chained one after another
+// (concatSequencesSaveChain) - otherwise a slow earlier save could land
+// after a later one and overwrite it with stale groups. `groups` is
+// snapshotted up front for the same reason: it's the live array the
+// next click mutates. The parsed .aln is cached per gene
+// (concatAlnCache), since every group click re-saves.
+var concatSequencesSaveChain = Promise.resolve();
+var concatAlnCache = {source: null, geneId: null, seqs: null};
+function saveConcatSequences(gene, groups) {
+  var source = projectSource; // captured - the project could be switched before this save runs
+  if (!source) return;
+  var snapshot = groups.map(function (g) { return {id: g.id, tips: g.tips.slice()}; });
+  concatSequencesSaveChain = concatSequencesSaveChain.then(function () {
+    if (snapshot.length === 0 || gene.alnRelPath == null) return null;
+    if (concatAlnCache.source === source && concatAlnCache.geneId === gene.id) return concatAlnCache.seqs;
+    return source.readFile(gene.alnRelPath).then(function (data) {
+      concatAlnCache = {source: source, geneId: gene.id, seqs: window.Alignment.parseFasta(data)};
+      return concatAlnCache.seqs;
+    });
+  }).then(function (seqMap) {
+    var rows = [];
+    snapshot.forEach(function (g) {
+      var result = seqMap ? window.Alignment.mergeGroupSequence(g.tips, seqMap) : null;
+      if (result) rows.push({group_id: g.id, tips: g.tips, sequence: result.sequence});
+    });
+    window.sqliteApi.concatSequencesSet(source.dbId, gene.id, rows);
+  }).catch(function (err) {
+    console.warn('Could not save merged sequences for ' + gene.id + ': ' + err.message);
+  });
 }
 
 // Renders #concat-groups-panel: one row per the current gene's concat
@@ -713,7 +754,7 @@ function renderConcatGroupsPanel() {
     // into the flat, muted-gray labels and swatch around it the way a
     // bare unstyled .btn does.
     $('<button type="button" class="btn concat-group-preview"></button>').text('Preview')
-      .attr('title', 'Compute and show this group\'s merged sequence, from the untrimmed (.aln) alignment (not saved anywhere yet)')
+      .attr('title', 'Show this group\'s merged sequence, from the untrimmed (.aln) alignment')
       .on('click', function () { onGroupPreviewClick(g, taxonLabel, $(this)); })
       .appendTo($row);
 
@@ -1377,6 +1418,9 @@ async function loadProjectGeneAtIndex(idx, done) {
   activeConcatGroupId = null;
   nextConcatGroupId = concatGroups.reduce(function (max, g) { return Math.max(max, g.id + 1); }, 1);
   concatPausedTagging = new Map(); // pre-concat o/p/d designations are per-gene too - see its declaration
+  // Backfills concat_sequences for groups saved before it existed (or
+  // whose save failed) - a no-op rewrite otherwise.
+  if (concatGroups.length > 0) saveConcatSequences(gene, concatGroups);
 
   renderFromGraph();
   loadAlignmentForCurrentGene();
