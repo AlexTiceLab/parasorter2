@@ -251,6 +251,9 @@ window.TreeRenderer = (function () {
     // cladeGroupMap names the colors in a collapsed row's label - see
     // summarizeClade.
     var onToggleCollapse = options.onToggleCollapse || function () {};
+    // onRotate(cladeKey) fires from a shift-click on the same handle (or
+    // any click on the root's - see js/scripts.js's rotatedClades).
+    var onRotate = options.onRotate || function () {};
     var cladeGroupMap = options.cladeGroupMap || new Map();
     var darkMode = !!options.darkMode;
     // Standalone mode has no project database to save ortholog/paralog/
@@ -460,16 +463,23 @@ window.TreeRenderer = (function () {
 
         node.children.forEach(function (child) { draw(child, node); });
 
-        // Collapse handle - drawn after the children so it sits on top of
-        // their branch lines. Mostly invisible until hovered (see
-        // css/styles.css's .collapse-handle). Not on the root: collapsing
-        // the whole tree into one row isn't useful.
+        // Collapse/rotate handle - drawn after the children so it sits on
+        // top of their branch lines. Mostly invisible until hovered (see
+        // css/styles.css's .collapse-handle). Click collapses, shift-click
+        // rotates. The root's only rotates, on any click: collapsing the
+        // whole tree into one row isn't useful.
+        var handle = svg.circle(x, y, 4);
+        handle.attr({fill: color, stroke: 'none'});
+        handle.node.classList.add('collapse-handle');
         if (parent) {
-          var handle = svg.circle(x, y, 4);
-          handle.attr({fill: color, stroke: 'none'});
-          handle.node.classList.add('collapse-handle');
-          addTitle(handle.node, 'Click to collapse this clade (' + node.leafNames.length + ' tips)');
-          handle.click(function () { onToggleCollapse(node.cladeKey); });
+          addTitle(handle.node, 'Click to collapse this clade (' + node.leafNames.length + ' tips), Shift+click to rotate it');
+          handle.click(function (e) {
+            if (e.shiftKey) onRotate(node.cladeKey);
+            else onToggleCollapse(node.cladeKey);
+          });
+        } else {
+          addTitle(handle.node, 'Click to rotate the root');
+          handle.click(function () { onRotate(node.cladeKey); });
         }
       } else {
         // The rendered text is node.name's own display label when it has
@@ -699,11 +709,15 @@ window.TreeRenderer = (function () {
       var flag = svg.group(triangle, bang);
       flag.node.classList.add('suspicious-clade-flag');
       // The flag sits right on top of its node's collapse handle, so it
-      // takes over that job - clicking it collapses (or expands) the node.
+      // takes over that job - clicking it collapses (or expands) the node,
+      // shift-clicking rotates it.
       if (anchor.parent && anchor.node.cladeKey) {
         flag.node.classList.add('clickable');
-        tooltip += anchor.node.collapsed ? ' - click to expand' : ' - click to collapse';
-        flag.click(function () { onToggleCollapse(anchor.node.cladeKey); });
+        tooltip += anchor.node.collapsed ? ' - click to expand' : ' - click to collapse, Shift+click to rotate';
+        flag.click(function (e) {
+          if (e.shiftKey && !anchor.node.collapsed) onRotate(anchor.node.cladeKey);
+          else onToggleCollapse(anchor.node.cladeKey);
+        });
       }
       addTitle(flag.node, tooltip);
     });

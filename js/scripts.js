@@ -191,6 +191,13 @@ var nodeOrder = 'none';
 // no longer exists under the current rooting just matches nothing until
 // it does again. Display-only and per gene: reset on every gene load.
 var collapsedClades = new Set();
+// Rotated nodes, keyed the same way as collapsedClades and for the same
+// reason: a rotation (reversing a node's children, flipping which clade
+// draws on top) has to survive every re-render that keeps that clade
+// intact. Applied after nodeOrder's ladderizing, so rotating a node under
+// Sort Ascending/Descending flips just that one split. Per gene, like
+// collapsedClades.
+var rotatedClades = new Set();
 // Tip -> Higher Taxonomy name for every colored tip (the same tips
 // colorMap colors), so a collapsed row can name the groups it's made of -
 // see TreeRenderer.summarizeClade. Rebuilt per gene alongside colorMap.
@@ -836,6 +843,16 @@ function toggleCollapse(cladeKey) {
   renderFromGraph();
 }
 
+// Fired by TreeRenderer for a shift-click on an internal node's handle
+// (or any click on the root's, which can't be collapsed) - see
+// rotatedClades.
+function toggleRotate(cladeKey) {
+  if (!cladeKey) return;
+  if (rotatedClades.has(cladeKey)) rotatedClades.delete(cladeKey);
+  else rotatedClades.add(cladeKey);
+  renderFromGraph();
+}
+
 function expandAllClades() {
   if (collapsedClades.size === 0) return;
   collapsedClades.clear();
@@ -859,6 +876,15 @@ function renderFromGraph() {
   // nested inside an already-collapsed one stays remembered (collapsedClades
   // keeps it) for when the outer one is expanded again. Never the root.
   window.TreeModel.annotateCladeKeys(rooted);
+  if (rotatedClades.size > 0) {
+    (function rotate(node) {
+      if (!node.children || node.children.length === 0) return;
+      if (rotatedClades.has(node.cladeKey)) node.children.reverse();
+      node.children.forEach(rotate);
+    })(rooted);
+    // leafNames follows child order - recompute it for the rotated tree.
+    window.TreeModel.annotateCladeKeys(rooted);
+  }
   var anyCollapsed = false;
   (function markCollapsed(node, isRoot) {
     if (!isRoot && node.cladeKey && collapsedClades.has(node.cladeKey)) {
@@ -889,6 +915,7 @@ function renderFromGraph() {
     onBranchClick: onBranchClick,
     onTipClick: onConcatTipClick,
     onToggleCollapse: toggleCollapse,
+    onRotate: toggleRotate,
     cladeGroupMap: cladeGroupMap,
     concatVisual: concatVisual,
     darkMode: darkMode,
@@ -1390,6 +1417,7 @@ async function loadProjectGeneAtIndex(idx, done) {
     if (resolved && resolved.info.higherTaxonomy) cladeGroupMap.set(tip, resolved.info.higherTaxonomy);
   });
   collapsedClades = new Set(); // collapses are per gene - see its declaration
+  rotatedClades = new Set();
   tooltipMap = window.Project.buildTooltipMap(tipNames, dbTaxa, inputTaxa);
   taxonomyLabelMap = window.Project.buildTaxonomyLabelMap(tipNames, dbTaxa, inputTaxa);
   // Always computed on a midpoint-rooted copy internally (see
@@ -1540,6 +1568,7 @@ async function loadStandaloneTree() {
   graph = window.TreeModel.buildGraphFromNested(nested);
   elements = {};
   collapsedClades = new Set();
+  rotatedClades = new Set();
   standaloneTreePath = result.path;
   title = window.modules.path.basename(result.path);
   // A currently-loaded alignment stays loaded (still row-matched by tip name

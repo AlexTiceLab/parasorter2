@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <title>Keyboard Shortcuts</title>
+    <link rel="stylesheet" href="node_modules/bootstrap/dist/css/bootstrap.css">
+    <style>
+        :root {
+            --text: #2b2f33;
+            --muted: #6c757d;
+            --bg: #fff;
+            --rule: #e5e7eb;
+            --kbd-bg: #f3f4f6;
+            --kbd-border: #d1d5db;
+            --heading: #059669;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --text: #e4e4e7;
+                --muted: #a1a1aa;
+                --bg: #1e1e1e;
+                --rule: #3f3f46;
+                --kbd-bg: #2a2a2e;
+                --kbd-border: #52525b;
+                --heading: #34d399;
+            }
+        }
+
+        body {
+            margin: 0;
+            padding: 20px 24px 28px;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            font-size: .85rem;
+            color: var(--text);
+            background: var(--bg);
+            -webkit-font-smoothing: antialiased;
+            -webkit-user-select: none;
+            user-select: none;
+            cursor: default;
+        }
+
+        h2 {
+            font-size: .72rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: .06em;
+            color: var(--heading);
+            margin: 16px 0 4px;
+        }
+
+        h2:first-child {
+            margin-top: 0;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        td {
+            padding: 3px 0;
+            border-bottom: 1px solid var(--rule);
+            vertical-align: top;
+        }
+
+        td:last-child {
+            text-align: right;
+            white-space: nowrap;
+            padding-left: 16px;
+        }
+
+        kbd {
+            display: inline-block;
+            min-width: 1.6em;
+            padding: 1px 6px;
+            font-family: inherit;
+            font-size: .78rem;
+            text-align: center;
+            color: var(--text);
+            background: var(--kbd-bg);
+            border: 1px solid var(--kbd-border);
+            border-radius: 4px;
+            box-shadow: none;
+        }
+
+        .note {
+            color: var(--muted);
+            font-size: .78rem;
+            margin-top: 16px;
+        }
+    </style>
+</head>
+
+<body>
+    <!-- Keys are written with "Mod" for Cmd (macOS) / Ctrl (elsewhere),
+         modifiers in macOS's standard ⌃⌥⇧⌘ order (Ctrl Alt Shift Mod) -
+         Windows/Linux get them re-sorted into their usual Ctrl Alt Shift.
+         data-mac/data-other give a whole-shortcut override where the two
+         platforms differ by more than that (see js/menu.js). -->
+    <h2>File</h2>
+    <table>
+        <tr><td>Open project</td><td><kbd>Mod</kbd> <kbd>O</kbd></td></tr>
+        <tr><td>Export as PDF</td><td><kbd>Mod</kbd> <kbd>E</kbd></td></tr>
+        <tr><td>Print Screen to PDF</td><td><kbd>Shift</kbd> <kbd>Mod</kbd> <kbd>E</kbd></td></tr>
+    </table>
+
+    <h2>Tree</h2>
+    <table>
+        <tr><td>Find in tree</td><td><kbd>Mod</kbd> <kbd>F</kbd></td></tr>
+        <tr><td>Next / previous match (in the search bar)</td><td><kbd>Enter</kbd> / <kbd>Shift</kbd> <kbd>Enter</kbd></td></tr>
+        <tr><td>Clear the search bar</td><td><kbd>Esc</kbd></td></tr>
+        <tr><td>Root at midpoint</td><td><kbd>Shift</kbd> <kbd>Mod</kbd> <kbd>M</kbd></td></tr>
+        <tr><td>Reroot on branch (then click a branch)</td><td><kbd>Mod</kbd> <kbd>R</kbd></td></tr>
+        <tr><td>Select leaves for concatenation</td><td><kbd>Mod</kbd> <kbd>G</kbd></td></tr>
+        <tr><td>Expand all collapsed clades</td><td><kbd>Shift</kbd> <kbd>Mod</kbd> <kbd>X</kbd></td></tr>
+    </table>
+
+    <h2>Mouse</h2>
+    <table>
+        <tr><td>Collapse a clade</td><td>Click its node</td></tr>
+        <tr><td>Expand a collapsed clade</td><td>Click the collapsed row</td></tr>
+        <tr><td>Rotate a node</td><td><kbd>Shift</kbd> + click its node</td></tr>
+        <tr><td>Rotate the root</td><td>Click the root's node</td></tr>
+        <tr><td>Reroot (in Reroot on Branch mode)</td><td>Click a branch</td></tr>
+        <tr><td>Zoom the tree</td><td><kbd>Mod</kbd> + scroll, or pinch</td></tr>
+        <tr><td>Resize panes</td><td>Drag the dividers</td></tr>
+        <tr><td>Full name and taxonomy</td><td>Hover over a name</td></tr>
+    </table>
+
+    <h2>View</h2>
+    <table>
+        <tr><td>Toggle full screen</td><td data-mac="Ctrl Mod F" data-other="F11"></td></tr>
+        <tr><td>Reload</td><td><kbd>Alt</kbd> <kbd>Mod</kbd> <kbd>R</kbd></td></tr>
+        <tr><td>Toggle developer tools</td><td data-mac="Alt Mod I" data-other="Ctrl Shift I"></td></tr>
+        <tr><td>Show this window</td><td><kbd>Mod</kbd> <kbd>/</kbd></td></tr>
+    </table>
+
+    <p class="note">Close any dialog, including this one, with <kbd>Esc</kbd>.</p>
+
+    <script>
+        var isMac = new URLSearchParams(location.search).get('platform') === 'darwin'
+        var names = isMac ? { Mod: '⌘', Shift: '⇧', Alt: '⌥', Ctrl: '⌃' } : { Mod: 'Ctrl' }
+        document.querySelectorAll('[data-mac]').forEach(function (td) {
+            td.innerHTML = td.getAttribute(isMac ? 'data-mac' : 'data-other')
+                .split(' ').map(function (k) { return '<kbd>' + k + '</kbd>' }).join(' ')
+        })
+        if (!isMac) {
+            // Ctrl Alt Shift order: just move each Mod (= Ctrl here) to the
+            // front of its run of keys.
+            document.querySelectorAll('kbd').forEach(function (k) {
+                var prev = k.previousElementSibling
+                if (k.textContent !== 'Mod') return
+                while (prev && prev.tagName === 'KBD' && /^(Alt|Shift)$/.test(prev.textContent)) {
+                    k.parentNode.insertBefore(k, prev)
+                    k.parentNode.insertBefore(document.createTextNode(' '), prev)
+                    prev = k.previousElementSibling
+                }
+            })
+        }
+        document.querySelectorAll('kbd').forEach(function (k) {
+            if (names[k.textContent]) k.textContent = names[k.textContent]
+        })
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') window.close()
+        })
+    </script>
+</body>
+
+</html>

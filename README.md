@@ -153,6 +153,9 @@ belong together. It doesn't write out the combined sequence anywhere.
 - **Collapse a clade**: click a node to fold everything below it into one
   row. Click the collapsed row to open it again, or use **Expand All**
   (<kbd>Cmd/Ctrl+Shift+X</kbd>) to open every collapsed clade.
+- **Rotate a node**: Shift+click a node to swap the order of the branches
+  below it (click the root's node to rotate the root). Shift+click it again
+  to undo. Rotations stay in place when you sort, reroot or collapse.
 - **Branch lengths**: when this is on, branches are drawn to scale. When
   it's off, every branch is drawn the same length, which can make the
   shape of the tree easier to read.
@@ -189,6 +192,39 @@ lined up when you reroot, reorder or zoom.
 ParaSorter follows your computer's light or dark setting, and remembers
 your choice if you change it with the toggle. Taxonomy colors and amino
 acid colors stay the same in both modes, because they carry meaning.
+
+### Keyboard shortcuts
+
+**Help → Keyboard Shortcuts** (<kbd>Cmd/Ctrl+/</kbd>) shows this list
+inside the app. Press <kbd>Esc</kbd> to close it, or any other dialog.
+
+| Action | Shortcut |
+| --- | --- |
+| Open a project | <kbd>Cmd/Ctrl+O</kbd> |
+| Export as PDF | <kbd>Cmd/Ctrl+E</kbd> |
+| Print Screen to PDF | <kbd>Cmd/Ctrl+Shift+E</kbd> |
+| Find in tree | <kbd>Cmd/Ctrl+F</kbd> |
+| Next / previous match (in the search bar) | <kbd>Enter</kbd> / <kbd>Shift+Enter</kbd> |
+| Clear the search bar | <kbd>Esc</kbd> |
+| Root at Midpoint | <kbd>Cmd/Ctrl+Shift+M</kbd> |
+| Reroot on Branch (then click a branch) | <kbd>Cmd/Ctrl+R</kbd> |
+| Select Leaves for Concatenation | <kbd>Cmd/Ctrl+G</kbd> |
+| Expand All collapsed clades | <kbd>Cmd/Ctrl+Shift+X</kbd> |
+| Toggle full screen | <kbd>Ctrl+Cmd+F</kbd> (Mac), <kbd>F11</kbd> (Windows/Linux) |
+| Reload | <kbd>Cmd/Ctrl+Alt+R</kbd> |
+| Toggle developer tools | <kbd>Alt+Cmd+I</kbd> (Mac), <kbd>Ctrl+Shift+I</kbd> (Windows/Linux) |
+| Show the shortcuts list | <kbd>Cmd/Ctrl+/</kbd> |
+
+| Action | Mouse |
+| --- | --- |
+| Collapse a clade | Click its node |
+| Expand a collapsed clade | Click the collapsed row |
+| Rotate a node | <kbd>Shift</kbd>+click its node |
+| Rotate the root | Click the root's node |
+| Reroot (in Reroot on Branch mode) | Click a branch |
+| Zoom the tree | <kbd>Cmd/Ctrl</kbd>+scroll, or pinch |
+| Resize panes | Drag the dividers |
+| See a sequence's full name and taxonomy | Hover over its name |
 
 ## Preparing your own project
 

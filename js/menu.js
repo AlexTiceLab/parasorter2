@@ -1,5 +1,6 @@
 const { shell, BrowserWindow, Menu } = require("electron")
 const { showAbout } = require('./about')
+const { showShortcuts } = require('./shortcuts')
 
 function sendToFocusedWindow(channel, payload) {
   const win = BrowserWindow.getFocusedWindow();
@@ -15,6 +16,12 @@ const help_menu = {
     {
       label: 'Online Documentation',
       click: function () { shell.openExternal('https://thebrownlab.github.io/phylofisher-pages/') }
+    },
+    {
+      id: 'keyboard-shortcuts',
+      label: 'Keyboard Shortcuts',
+      accelerator: 'CmdOrCtrl+/',
+      click: (menuItem, browserWindow) => showShortcuts(browserWindow)
     }
   ]
 }
