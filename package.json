@@ -37,13 +37,14 @@
       "target": ["AppImage"]
     },
     "mac": {
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "target": [
         {
           "target": "dmg",
-          "arch": "arm64"
+          "arch": ["arm64", "x64"]
         }
       ]
     }

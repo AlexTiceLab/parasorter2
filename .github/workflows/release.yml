@@ -96,18 +96,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Fails the mac job (and so flags the draft release) if the app came out
+      # Fails the mac job (and so flags the draft release) if either app
+      # (Apple Silicon in dist/mac-arm64, Intel in dist/mac) came out
       # unsigned, signed with the wrong identity, or without a stapled
       # notarization ticket - Gatekeeper would block it on users' machines.
       - name: Verify macOS signature and notarization
         if: runner.os == 'macOS' && env.MAC_SIGNED == 'true'
         run: |
-          app=$(find dist -maxdepth 2 -name "*.app" -type d | head -n 1)
-          if [ -z "$app" ]; then
-            echo "::error::No .app bundle found under dist/."
+          apps=$(find dist -maxdepth 2 -name "*.app" -type d)
+          if [ "$(echo "$apps" | grep -c .)" -ne 2 ]; then
+            echo "::error::Expected an arm64 and an x64 .app under dist/, found: $apps"
             exit 1
           fi
-          codesign --verify --deep --strict --verbose=2 "$app"
-          codesign -dv --verbose=4 "$app" 2>&1 | grep -E "^(Authority|TeamIdentifier)="
-          xcrun stapler validate "$app"
-          spctl --assess --type execute --verbose=4 "$app"
+          for app in $apps; do
+            echo "== $app ($(lipo -archs "$app/Contents/MacOS/"*))"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv --verbose=4 "$app" 2>&1 | grep -E "^(Authority|TeamIdentifier)="
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=4 "$app"
+          done
