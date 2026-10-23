@@ -40,25 +40,74 @@ jobs:
           node-version: 20
           cache: npm
 
+      # A tag that disagrees with package.json would publish the installers
+      # under package.json's version, not the tag that was pushed.
+      - name: Check tag matches package.json version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match package.json version $version - bump the version or fix the tag."
+            exit 1
+          fi
+
       - name: Install dependencies
         run: npm ci
+
+      # Signs with the Developer ID Application certificate in CSC_LINK (a
+      # base64-encoded .p12) and notarizes with the Apple ID credentials, but
+      # only once all five secrets are set; until then the mac build stays
+      # unsigned. The variables go through $GITHUB_ENV rather than the build
+      # step's env because GitHub exports an empty string for a missing
+      # secret, and electron-builder resolves an empty CSC_LINK to the
+      # checkout directory itself, which fails with "<dir> not a file".
+      - name: Configure macOS signing
+        if: runner.os == 'macOS'
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$CSC_LINK" ] && [ -n "$CSC_KEY_PASSWORD" ] && [ -n "$APPLE_ID" ] \
+              && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "Signing and notarizing with the configured Developer ID."
+            # $GITHUB_ENV takes one NAME=value per line, so strip the line
+            # wrapping some base64 encoders add to the .p12.
+            {
+              echo "CSC_LINK=$(printf '%s' "$CSC_LINK" | tr -d '\r\n ')"
+              echo "CSC_KEY_PASSWORD=$CSC_KEY_PASSWORD"
+              echo "APPLE_ID=$APPLE_ID"
+              echo "APPLE_APP_SPECIFIC_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD"
+              echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+              echo "MAC_SIGNED=true"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::Signing secrets are not all set; building macOS app unsigned."
+            # Don't let electron-builder pick up a stray signing identity
+            # from the runner's default keychain.
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+          fi
 
       - name: Build and publish
         run: npm run ${{ matrix.script }} -- --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Don't let electron-builder pick up a stray signing identity from
-          # the runner's default keychain, so mac builds succeed unsigned.
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-          # To sign/notarize macOS builds later, add CSC_LINK, CSC_KEY_PASSWORD,
-          # APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, and APPLE_TEAM_ID as repo
-          # secrets AND uncomment the matching lines below. Don't add these
-          # lines while the secrets are unset: GitHub still exports an empty
-          # string for a missing secret, and electron-builder resolves an
-          # empty CSC_LINK to the checkout directory itself (path.resolve
-          # treats "" as a no-op), which fails with "<dir> not a file".
-          # CSC_LINK: ${{ secrets.CSC_LINK }}
-          # CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          # APPLE_ID: ${{ secrets.APPLE_ID }}
-          # APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      # Fails the mac job (and so flags the draft release) if the app came out
+      # unsigned, signed with the wrong identity, or without a stapled
+      # notarization ticket - Gatekeeper would block it on users' machines.
+      - name: Verify macOS signature and notarization
+        if: runner.os == 'macOS' && env.MAC_SIGNED == 'true'
+        run: |
+          app=$(find dist -maxdepth 2 -name "*.app" -type d | head -n 1)
+          if [ -z "$app" ]; then
+            echo "::error::No .app bundle found under dist/."
+            exit 1
+          fi
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | grep -E "^(Authority|TeamIdentifier)="
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=4 "$app"
