@@ -55,6 +55,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # electron-builder's .rpm target shells out to rpmbuild, which the
+      # Ubuntu runner doesn't ship with.
+      - name: Install rpmbuild
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
       # Signs with the Developer ID Application certificate in CSC_LINK (a
       # base64-encoded .p12) and notarizes with the Apple ID credentials, but
       # only once all five secrets are set; until then the mac build stays
