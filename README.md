@@ -23,31 +23,31 @@ Get the latest version from the
 
 | Platform | Download |
 | --- | --- |
-| Mac with Apple Silicon (M1 and later) | `ParaSorter-<version>-arm64.dmg` |
-| Mac with Intel | `ParaSorter-<version>-x64.dmg` |
-| Windows | `ParaSorter-Setup-<version>.exe` |
-| Ubuntu, Debian, Mint, Pop!_OS | `parasorter_<version>_amd64.deb` |
-| Fedora, RHEL, Rocky, AlmaLinux, openSUSE | `parasorter-<version>.x86_64.rpm` |
-| Other Linux (64-bit Intel/AMD) | `ParaSorter-<version>.AppImage` |
+| Mac with Apple Silicon (M1 and later) | `ParaSorter-v<version>-arm64.dmg` |
+| Mac with Intel | `ParaSorter-v<version>-x64.dmg` |
+| Windows | `ParaSorter-Setup-v<version>.exe` |
+| Ubuntu, Debian, Mint, Pop!_OS | `parasorter_v<version>_amd64.deb` |
+| Fedora, RHEL, Rocky, AlmaLinux, openSUSE | `parasorter-v<version>.x86_64.rpm` |
+| Other Linux (64-bit Intel/AMD) | `ParaSorter-v<version>.AppImage` |
 
 Not sure which Mac you have? Open the Apple menu → About This Mac and look at **Chip**
 (Apple M-something) or **Processor** (Intel).
 
 #### Linux
 
-**.deb:** install it with `sudo apt install ./parasorter_<version>_amd64.deb`.
+**.deb:** install it with `sudo apt install ./parasorter_v<version>_amd64.deb`.
 ParaSorter then appears in your applications menu, and `parasorter` starts
 it from a terminal.
 
-**.rpm:** install it with `sudo dnf install ./parasorter-<version>.x86_64.rpm`
+**.rpm:** install it with `sudo dnf install ./parasorter-v<version>.x86_64.rpm`
 (or `sudo zypper install` on openSUSE). It adds the same menu entry and
 `parasorter` command as the .deb.
 
 **AppImage:** make it executable, then run it:
 
 ```
-chmod +x ParaSorter-<version>.AppImage
-./ParaSorter-<version>.AppImage
+chmod +x ParaSorter-v<version>.AppImage
+./ParaSorter-v<version>.AppImage
 ```
 
 If the AppImage won't start:
