@@ -73,6 +73,13 @@ modes later, quit and reopen the app.
   matching alignment file (FASTA) beside it. Colors, the taxonomy panel,
   tagging and merging aren't available here because there's no project to
   get that information from or save it to. Everything else works the same.
+  - To remove sequences, click the **d** box next to each one (its name
+    gets crossed out), then click **Delete marked**. They're removed from
+    both the tree and the alignment, and the branches they leave behind
+    are joined up. Use **Save tree** (Newick, saved as currently rooted)
+    and **Save alignment** (FASTA) to write the results. Both suggest a
+    new `.pruned` file next to the original, so your original files stay
+    as they were.
 
 To try it out, choose **Within PhyloFisher**, click **Open project**, and
 open the example file
@@ -127,6 +134,20 @@ whether you use Next tree, Previous tree, the gene list or open a different proj
 If the gene already has saved decisions, ParaSorter asks before replacing
 them. Click Cancel to stay where you are. Everything is saved into the
 project file itself, so there are no extra files to keep track of.
+
+#### Marking a tree complete
+
+Each gene is in one of three states, shown in the gene list:
+
+- ☐ **Unparsed**: you haven't saved any decisions for it yet.
+- ◐ **Parsed, incomplete**: decisions are saved, but you haven't marked it done.
+- ☑ **Parsed, complete**: you've marked it done with **Mark complete**.
+
+**Mark complete** saves the current gene's decisions and marks it done.
+**Next tree** skips completed genes and goes to the next unparsed or
+incomplete one, and opening a project starts at the first gene that
+isn't complete. To revisit a completed gene, use **Previous tree** or the
+gene list. Click **✓ Complete** to mark it incomplete again.
 
 #### Unparsed and Parsed
 

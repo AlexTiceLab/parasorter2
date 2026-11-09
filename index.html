@@ -41,9 +41,12 @@
         <button id="prev-button" class="btn btn-outline-success my-2 mr-1" type="button" disabled>
           &larr; Previous tree
         </button>
-        <select id="gene-select" class="gene-select my-2 mr-1" title="Jump to a gene - ☑ marks one with saved (Parsed) decisions" disabled></select>
-        <button id="next-button" class="btn btn-outline-success my-2 mr-1" type="button" disabled>
+        <select id="gene-select" class="gene-select my-2 mr-1" title="Jump to a gene - ☐ unparsed, ◐ parsed but incomplete, ☑ complete" disabled></select>
+        <button id="next-button" class="btn btn-outline-success my-2 mr-1" type="button" title="Go to the next tree that isn't marked complete" disabled>
           Next tree &rarr;
+        </button>
+        <button id="complete-button" class="btn btn-outline-success my-2 mr-1" type="button" disabled>
+          Mark complete
         </button>
         <div class="btn-group nav navbar-nav my-2 mr-auto" role="group" aria-label="Tagging view">
           <button type="button" id="taggingViewUnparsed" class="btn btn-outline-success active" title="Load the auto-tagger's original answer - still editable after">Unparsed</button>
@@ -58,6 +61,15 @@
         </button>
         <button id="load-alignment-button" class="btn btn-outline-success my-2 mr-1" title="Load a single FASTA alignment file for the loaded tree">
           Load alignment
+        </button>
+        <button id="delete-marked-button" class="btn btn-outline-danger my-2 mr-1" title="Remove every tip marked with its d box from the tree and the alignment" disabled>
+          Delete marked
+        </button>
+        <button id="save-tree-button" class="btn btn-outline-success my-2 mr-1" title="Save the tree as shown (current rooting, deleted tips removed) as a Newick file" disabled>
+          Save tree
+        </button>
+        <button id="save-alignment-button" class="btn btn-outline-success my-2 mr-1" title="Save the alignment (deleted sequences removed) as a FASTA file" disabled>
+          Save alignment
         </button>
       </div>
 
@@ -159,6 +171,12 @@
     <div class="modal-panel group-preview-panel">
       <div class="modal-header">
         <span id="group-preview-title"></span>
+        <div class="group-preview-zoom" title="Zoom the alignment (or Ctrl/Cmd+scroll / pinch over it)">
+          <button type="button" id="group-preview-zoom-out" class="btn btn-sm" title="Zoom out">&minus;</button>
+          <button type="button" id="group-preview-zoom-reset" class="btn btn-sm" title="Reset to 100%">100%</button>
+          <button type="button" id="group-preview-zoom-in" class="btn btn-sm" title="Zoom in">+</button>
+          <button type="button" id="group-preview-zoom-fit" class="btn btn-sm" title="Fit the whole merged alignment in view">Fit</button>
+        </div>
         <button type="button" id="group-preview-close" class="modal-close" title="Close">&times;</button>
       </div>
       <div class="modal-body">
@@ -219,6 +237,7 @@
   <script src="js/taxonomy-renderer.js"></script>
   <script src="js/alignment.js"></script>
   <script src="js/alignment-renderer.js"></script>
+  <script src="js/fireworks.js"></script>
   <script src="js/scripts.js"></script>
 </body>
 </html>

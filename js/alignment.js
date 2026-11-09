@@ -204,6 +204,13 @@ window.Alignment = (function () {
     return estimates[Math.floor(estimates.length / 2)];
   }
 
+  // Contiguity scoring for mergeGroupSequence's conflict resolution - see
+  // its comment below. CONTIG_WINDOW is the half-width (in group-covered
+  // columns) of the window a member's local density is measured over;
+  // CONTIG_MIN_SCORE is the density a member needs to vote in a majority.
+  var CONTIG_WINDOW = 10;
+  var CONTIG_MIN_SCORE = 0.5;
+
   // Computes the composite/chimeric sequence for one Concat Select group -
   // the actual merge step README.md's "Concat Select mode" section
   // describes as bookkeeping-only (js/scripts.js's concatGroups just
@@ -214,15 +221,31 @@ window.Alignment = (function () {
   //
   // Two or more members can have a residue at the same column
   // ("overlap"): if they agree, that's not a real conflict, just use it.
-  // If they disagree and only two members overlap, `tips`' own order
-  // decides - earlier tips win, mirroring group.tips (js/scripts.js's
-  // onConcatTipClick pushes onto it in click order, so the first-clicked
-  // tip is highest priority). If more than two members overlap, the
-  // majority residue (consensus) is used instead; if there's no majority
-  // (a tie among the top residues), it falls back to the highest-priority
-  // leaf's residue, same as the two-member case. Either way, the column
-  // is reported back as a conflict rather than resolved silently, so a
-  // caller can flag it.
+  // If they disagree, each overlapping member is scored by its LOCAL
+  // CONTIGUITY: the fraction of columns within +/-CONTIG_WINDOW of this
+  // one where it has a real residue. Only "group columns" count - columns
+  // where at least one member has a residue - so insertions from
+  // unrelated taxa elsewhere in the alignment don't dilute anyone's
+  // score. Then:
+  //   1. members scoring >= CONTIG_MIN_SCORE are "qualified";
+  //   2. if 3+ members qualify and one residue holds a strict majority
+  //      among them, it wins (reason 'majority'), represented by the
+  //      highest-scoring qualified member holding it;
+  //   3. otherwise the highest-scoring member wins outright (reason
+  //      'contiguity') - this covers the plain two-member case;
+  //   4. score ties fall back to `tips`' own order (reason 'priority') -
+  //      group.tips is in click order (js/scripts.js's onConcatTipClick),
+  //      so the first-clicked tip is the last-resort tiebreak.
+  // Either way, the column is reported back as a conflict rather than
+  // resolved silently, so a caller can flag it.
+  //
+  // `choices` (optional) is {column: residue} - residues the user picked
+  // by hand for specific conflict columns (js/scripts.js's
+  // showGroupPreview; any residue, including 'X'). A choice replaces the
+  // automatic winner at that column; the conflict is still reported, with
+  // `chosen` set, so the UI can show and undo it. A choice at a column
+  // that's no longer a conflict (e.g. the group's members changed since)
+  // is ignored.
   //
   // seqMap is a Map<tipName, gappedSequence> (e.g. the currently-loaded
   // alignmentSeqs). Any tip missing from it aborts the whole merge
@@ -233,15 +256,48 @@ window.Alignment = (function () {
   // alignment's full width, one gap ('-') per column no member covered -
   // for displaying the merge as a row of the alignment itself (see
   // js/scripts.js's onGroupPreviewClick), not for writing out; `conflicts`
-  // is [{column, winner: {tip, residue}, others: [{tip, residue}, ...]}, ...]
-  // in ascending column order, column numbers 0-based to match every
-  // other column index in this module (see mapColumn above) and `gapped`.
-  function mergeGroupSequence(tips, seqMap) {
+  // is [{column, reason, winner: {tip, residue, score}, others: [{tip,
+  // residue, score}, ...], chosen: residue|null}, ...] in ascending
+  // column order (`winner` is always the AUTOMATIC pick), column
+  // numbers 0-based to match every other column index in this module
+  // (see mapColumn above) and `gapped`.
+  function mergeGroupSequence(tips, seqMap, choices) {
+    choices = choices || {};
     var seqs = tips.map(function (tip) { return seqMap.get(tip); });
     if (seqs.some(function (s) { return s == null; })) return null;
 
     var width = 0;
     seqs.forEach(function (s) { width = Math.max(width, s.length); });
+
+    function hasResidue(i, col) {
+      var ch = seqs[i].charAt(col);
+      return !!ch && !isGapChar(ch);
+    }
+
+    // Group columns (some member has a residue) and, per member, a prefix
+    // sum of its residues over them - makes each window score O(1).
+    var keptIndex = new Array(width); // alignment col -> index into group columns, or undefined
+    var keptCount = 0;
+    var prefix = tips.map(function () { return [0]; });
+    for (var c = 0; c < width; c++) {
+      var any = false;
+      for (var m = 0; m < tips.length; m++) if (hasResidue(m, c)) { any = true; break; }
+      if (!any) continue;
+      keptIndex[c] = keptCount++;
+      for (var m2 = 0; m2 < tips.length; m2++) {
+        var p = prefix[m2];
+        p.push(p[p.length - 1] + (hasResidue(m2, c) ? 1 : 0));
+      }
+    }
+    function scoreAt(memberIdx, k) {
+      var lo = Math.max(0, k - CONTIG_WINDOW);
+      var hi = Math.min(keptCount - 1, k + CONTIG_WINDOW);
+      var p = prefix[memberIdx];
+      return (p[hi + 1] - p[lo]) / (hi - lo + 1);
+    }
+    // Highest score first; ties keep tips' priority order (lower idx first).
+    function byScore(a, b) { return (b.score - a.score) || (a.idx - b.idx); }
+    function strip(q) { return {tip: q.tip, residue: q.residue, score: q.score}; }
 
     var residues = [];
     var gapped = [];
@@ -250,36 +306,55 @@ window.Alignment = (function () {
     for (var col = 0; col < width; col++) {
       var present = []; // members with a real residue at this column, in tips' priority order
       for (var i = 0; i < tips.length; i++) {
-        var ch = seqs[i].charAt(col);
-        if (ch && !isGapChar(ch)) present.push({tip: tips[i], residue: ch});
+        if (hasResidue(i, col)) present.push({idx: i, tip: tips[i], residue: seqs[i].charAt(col)});
       }
       if (present.length === 0) { gapped.push('-'); continue; } // nothing covers this column - contributes nothing to the merge
 
-      var winner = present[0]; // default: highest-priority leaf
-      if (present.length > 2) {
-        // More than two members overlap here - take the consensus
-        // (majority) residue instead of just the highest-priority leaf's.
+      var disagree = present.some(function (q) { return q.residue.toUpperCase() !== present[0].residue.toUpperCase(); });
+      if (!disagree) {
+        residues.push(present[0].residue);
+        gapped.push(present[0].residue);
+        continue;
+      }
+
+      present.forEach(function (q) { q.score = scoreAt(q.idx, keptIndex[col]); });
+      var ranked = present.slice().sort(byScore);
+      var winner = null, reason;
+
+      var qualified = ranked.filter(function (q) { return q.score >= CONTIG_MIN_SCORE; });
+      if (qualified.length >= 3) {
         var counts = {}; // uppercased residue -> tally, so case doesn't split votes
-        present.forEach(function (p) {
-          var key = p.residue.toUpperCase();
+        qualified.forEach(function (q) {
+          var key = q.residue.toUpperCase();
           counts[key] = (counts[key] || 0) + 1;
         });
-        var bestCount = 0;
-        Object.keys(counts).forEach(function (key) { if (counts[key] > bestCount) bestCount = counts[key]; });
-        var topKeys = Object.keys(counts).filter(function (key) { return counts[key] === bestCount; });
-        if (topKeys.length === 1) {
-          // clear consensus - represent it with the highest-priority member that has it
-          winner = present.filter(function (p) { return p.residue.toUpperCase() === topKeys[0]; })[0];
-        } // else: tie among top residues - keep the highest-priority leaf's residue (present[0])
+        var majorityKey = Object.keys(counts).filter(function (key) { return counts[key] * 2 > qualified.length; })[0];
+        if (majorityKey) {
+          winner = qualified.filter(function (q) { return q.residue.toUpperCase() === majorityKey; })[0]; // already score-ranked
+          reason = 'majority';
+        }
+      }
+      if (!winner) {
+        winner = ranked[0];
+        // 'priority' only if a DISAGREEING member tied the winner's score
+        var tiedRival = ranked.some(function (q) {
+          return q.score === winner.score && q.residue.toUpperCase() !== winner.residue.toUpperCase();
+        });
+        reason = tiedRival ? 'priority' : 'contiguity';
       }
 
-      residues.push(winner.residue);
-      gapped.push(winner.residue);
+      var chosen = Object.prototype.hasOwnProperty.call(choices, col) ? choices[col] : null;
+      var used = chosen || winner.residue;
+      residues.push(used);
+      gapped.push(used);
 
-      var disagree = present.some(function (p) { return p.residue.toUpperCase() !== winner.residue.toUpperCase(); });
-      if (present.length > 1 && disagree) {
-        conflicts.push({column: col, winner: winner, others: present.filter(function (p) { return p !== winner; })});
-      }
+      conflicts.push({
+        column: col,
+        reason: reason,
+        winner: strip(winner),
+        others: present.filter(function (q) { return q !== winner; }).map(strip),
+        chosen: chosen
+      });
     }
 
     return {sequence: residues.join(''), gapped: gapped.join(''), conflicts: conflicts};

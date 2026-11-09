@@ -12,6 +12,7 @@ function createWindow () {
     height: 750,
     minWidth: 800,
     minHeight: 600,
+    icon: path.join(__dirname, 'img', 'icon.png'),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -32,7 +33,12 @@ function createWindow () {
   return win
 }
 
-app.on('ready', createWindow)
+app.on('ready', () => {
+  // Packaged builds take their icon from build/icon.png; this covers the
+  // dock while running unpackaged (npm start) on macOS.
+  if (process.platform === 'darwin' && app.dock) app.dock.setIcon(path.join(__dirname, 'img', 'icon.png'))
+  createWindow()
+})
 
 app.on('window-all-closed', () => {
   app.quit()
@@ -116,6 +122,23 @@ ipcMain.handle('parasorter:open_alignment_dialog', async () => {
   return { path: filePath, content: fs.readFileSync(filePath, 'utf8') }
 })
 
+// Standalone mode's "Save tree" / "Save alignment" (js/scripts.js's
+// saveStandaloneTree/saveStandaloneAlignment) - the renderer has already
+// built the file's text, so this just asks where to put it and writes it.
+// Resolves to the saved path, or null if the dialog was canceled.
+ipcMain.handle('parasorter:save_text_file', async (event, { title, defaultPath, filterName, extensions, content }) => {
+  const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+    title: title,
+    defaultPath: defaultPath,
+    filters: [
+      { name: filterName, extensions: extensions },
+      { name: 'All files', extensions: ['*'] }
+    ]
+  })
+  if (result.canceled || !result.filePath) return null
+  fs.writeFileSync(result.filePath, content, 'utf8')
+  return result.filePath
+})
 
 // Renders a standalone HTML page (just `body`, no app chrome) in a hidden
 // window and prints it to a single PDF page of exactly width x height CSS

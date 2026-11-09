@@ -295,6 +295,24 @@ window.Project = (function () {
     return null;
   }
 
+  // Classifies a tip the same way buildForestLabel does - 'ortholog' (a
+  // database taxon's bare Unique ID), 'paralog' (one of its "..p" copies)
+  // or 'addition' (a candidate hit, "<UniqueID>_..._q<tier><n|c>") - but
+  // without needing coverage or a Long Name, so it's known as soon as the
+  // gene loads. Used to say what a collapsed clade is made of (see
+  // TreeRenderer.summarizeClade). Returns null for anything else.
+  function tipKind(tip, dbTaxa, inputTaxa) {
+    if (dbTaxa.has(tip)) return 'ortholog';
+    const dotPIdx = tip.indexOf('..p');
+    if (dotPIdx > 0 && dbTaxa.has(tip.slice(0, dotPIdx))) return 'paralog';
+    const underscoreIdx = tip.indexOf('_');
+    if (underscoreIdx > 0 && HIT_QUALITY_RE.test(tip)) {
+      const uniqueId = tip.slice(0, underscoreIdx);
+      if (dbTaxa.has(uniqueId) || inputTaxa.has(uniqueId)) return 'addition';
+    }
+    return null;
+  }
+
   // Builds the tip-name -> {text, kind, ...} display label Map - see
   // buildForestLabel for exactly what gets built and when. Rendered by
   // TreeRenderer and AlignmentRenderer in place of the raw tip name for
@@ -406,6 +424,7 @@ window.Project = (function () {
     parseInputMetadataTsv,
     parseTaxonomyColorsTsv,
     resolveTip,
+    tipKind,
     buildColorMap,
     buildTooltipMap,
     buildDisplayLabelMap,

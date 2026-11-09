@@ -188,15 +188,27 @@ window.TreeRenderer = (function () {
   // Summarizes a collapsed clade's tips by their tree_colors.tsv color -
   // shared by the tree itself and js/scripts.js's taxonomy/alignment panel
   // rows, so all three describe a collapsed row the same way. groupMap
-  // (tip -> Higher Taxonomy name, only for colored tips) supplies the
-  // names shown in the label. Returns:
+  // (tip -> Higher Taxonomy name, for any tip that has one - including
+  // uncolored newly-added taxa) supplies the names shown in the label;
+  // uncolored tips with no taxonomy are called "other", and a clade with
+  // no names at all falls back to "collapsed". kindMap (tip -> 'ortholog'
+  // / 'paralog' / 'addition', see Project.tipKind) adds what the clade is
+  // made of after the tip count. Returns:
   //   count:   total tips in the clade
   //   entries: [{color (null = uncolored), groups: [name, ...], count}],
   //            largest first
   //   color:   the one shared color if every tip has it (monophyletic for
   //            that color), else null
-  //   label:   e.g. "Opisthokonta (12)" or "Opisthokonta / Amoebozoa / other (12)"
-  function summarizeClade(leafNames, colorMap, groupMap) {
+  //   kinds:   [{kind, count}] for each kind present, in KIND_ORDER
+  //   label:   e.g. "Opisthokonta (12: 10 orthologs, 2 paralogs)" or
+  //            "Opisthokonta / Amoebozoa / other (12: 9 orthologs, 3 new)"
+  var KIND_ORDER = [
+    {kind: 'ortholog', one: 'ortholog', many: 'orthologs'},
+    {kind: 'paralog', one: 'paralog', many: 'paralogs'},
+    {kind: 'addition', one: 'new', many: 'new'}
+  ];
+
+  function summarizeClade(leafNames, colorMap, groupMap, kindMap) {
     var byColor = new Map();
     leafNames.forEach(function (name) {
       var color = colorMap.get(name) || null;
@@ -209,16 +221,31 @@ window.TreeRenderer = (function () {
 
     var entries = Array.from(byColor.values()).sort(function (a, b) { return b.count - a.count; });
     var mono = entries.length === 1 && entries[0].color ? entries[0].color : null;
-    var anyColored = entries.some(function (e) { return e.color; });
-    var names = anyColored
-      ? entries.map(function (e) { return e.color ? (e.groups.join('/') || 'colored') : 'other'; }).join(' / ')
+    var anyNamed = entries.some(function (e) { return e.color || e.groups.length; });
+    var names = anyNamed
+      ? entries.map(function (e) { return e.groups.join('/') || (e.color ? 'colored' : 'other'); }).join(' / ')
       : 'collapsed';
+
+    var kinds = [];
+    if (kindMap) {
+      var kindCounts = new Map();
+      leafNames.forEach(function (name) {
+        var kind = kindMap.get(name);
+        if (kind) kindCounts.set(kind, (kindCounts.get(kind) || 0) + 1);
+      });
+      KIND_ORDER.forEach(function (k) {
+        var n = kindCounts.get(k.kind);
+        if (n) kinds.push({kind: k.kind, count: n, text: n + ' ' + (n === 1 ? k.one : k.many)});
+      });
+    }
 
     return {
       count: leafNames.length,
       entries: entries,
       color: mono,
-      label: names + ' (' + leafNames.length + ')'
+      kinds: kinds,
+      label: names + ' (' + leafNames.length
+        + (kinds.length ? ': ' + kinds.map(function (k) { return k.text; }).join(', ') : '') + ')'
     };
   }
 
@@ -255,12 +282,20 @@ window.TreeRenderer = (function () {
     // any click on the root's - see js/scripts.js's rotatedClades).
     var onRotate = options.onRotate || function () {};
     var cladeGroupMap = options.cladeGroupMap || new Map();
+    var cladeKindMap = options.cladeKindMap || new Map();
     var darkMode = !!options.darkMode;
     // Standalone mode has no project database to save ortholog/paralog/
     // delete decisions into (js/scripts.js only ever passes false there),
     // so it skips drawing the TypeSelector markers entirely rather than
     // show clickable controls with nowhere for their answer to go.
     var enableTagging = options.enableTagging !== false;
+    // Standalone mode's own, simpler marking instead: one "d" box per tip
+    // that toggles that tip in and out of deleteMarks (a Set of tip names
+    // js/scripts.js owns - see standaloneMarked), calling
+    // onToggleDeleteMark(name, marked) after each click. Only drawn when
+    // enableTagging is off and deleteMarks is given.
+    var deleteMarks = !enableTagging && options.deleteMarks ? options.deleteMarks : null;
+    var onToggleDeleteMark = options.onToggleDeleteMark || function () {};
 
     // The tree's own drawn colors (Snap.svg attrs, not CSS) - text and the
     // default (uncolored) branch color need a light-on-dark palette in
@@ -289,6 +324,42 @@ window.TreeRenderer = (function () {
 
     function px(node) { return LEFT_MARGIN + node.x * xUnitWidth; }
     function py(node) { return TOP_MARGIN + RULER_HEIGHT + node.y * ROW_HEIGHT; }
+
+    // See deleteMarks above. Same box size/color/position as
+    // TypeSelector's own "d" box, so it reads as the same control; a
+    // marked tip's label is also struck through, so marks are easy to
+    // spot without hunting for the small box. Updated in place on click
+    // rather than through a full re-render, which would be slow on a big
+    // tree for something clicked this often.
+    function drawDeleteMark(name, label) {
+      var bbox = label.getBBox();
+      var x = bbox.x + bbox.width + 5;
+      var y = bbox.y + bbox.height / 2 - 5;
+      var box = svg.rect(x, y, 10, 10);
+      box.attr({class: 'checkmark', fill: '#f7b08a', cursor: 'pointer'});
+      var mark = svg.text(x + 1, y + 8, 'd');
+      mark.attr({'font-size': 12, fill: 'black', stroke: 'none', 'font-weight': 'bold', cursor: 'pointer'});
+      var shape = svg.group(box, mark);
+      shape.node.classList.add('delete-mark');
+      var titleEl = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+      titleEl.textContent = 'Mark for deletion (then click "Delete marked")';
+      shape.node.appendChild(titleEl);
+      label.after(shape);
+
+      function redraw() {
+        var marked = deleteMarks.has(name);
+        mark.attr({opacity: marked ? 1 : 0});
+        label.node.style.textDecoration = marked ? 'line-through' : '';
+        label.node.classList.toggle('marked-for-deletion', marked);
+      }
+      shape.click(function () {
+        var marked = !deleteMarks.has(name);
+        if (marked) deleteMarks.add(name); else deleteMarks.delete(name);
+        redraw();
+        onToggleDeleteMark(name, marked);
+      });
+      redraw();
+    }
 
     // Computes the shared tip color for each subtree bottom-up (a node gets
     // a color only if every tip below it maps to that same color), so whole
@@ -368,7 +439,7 @@ window.TreeRenderer = (function () {
     // The label carries the same full-row band leaf labels do, in the same
     // fill. Clicking any of it expands the clade again.
     function drawCollapsed(node, x, y) {
-      var summary = summarizeClade(node.leafNames, colorMap, cladeGroupMap);
+      var summary = summarizeClade(node.leafNames, colorMap, cladeGroupMap, cladeKindMap);
       var anyColored = summary.entries.some(function (e) { return e.color; });
       var neutral = neutralCladeColor(darkMode);
       var fill = summary.color
@@ -406,8 +477,9 @@ window.TreeRenderer = (function () {
 
       var tooltip = node.leafNames.length + ' tips collapsed - click to expand\n'
         + summary.entries.map(function (e) {
-          return '  ' + (e.color ? (e.groups.join('/') || e.color) : 'uncolored') + ': ' + e.count;
-        }).join('\n');
+          return '  ' + (e.groups.join('/') || e.color || 'uncolored') + ': ' + e.count;
+        }).join('\n')
+        + (summary.kinds.length ? '\n' + summary.kinds.map(function (k) { return '  ' + k.text; }).join('\n') : '');
       var group = svg.group(triangle, label);
       group.node.classList.add('collapsed-clade');
       addTitle(group.node, tooltip);
@@ -592,6 +664,8 @@ window.TreeRenderer = (function () {
           var typeSelectorY = labelBBox.y + labelBBox.height / 2 - 5;
           typeSelector = window.TypeSelector().init(svg, typeSelectorX, typeSelectorY, 10, null, label);
           typeSelector.draw();
+        } else if (deleteMarks) {
+          drawDeleteMark(node.name, label);
         }
 
         elements[node.name] = {element: label, type_selector: typeSelector, klass: ''};

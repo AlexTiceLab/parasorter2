@@ -75,6 +75,21 @@ afterward can just query this table directly (`SELECT tip, class, mode
 FROM tagging WHERE gene_id = ? AND kind = 'parsed'`) - there's no separate
 export step from ParaSorter's side.
 
+**`completed_genes`** - not required from whatever builds the project.
+ParaSorter creates it itself (`CREATE TABLE IF NOT EXISTS`), same as
+`tagging`, and writes it when the user clicks **Mark complete** (or
+un-marks a gene):
+
+```sql
+CREATE TABLE completed_genes (
+  gene_id TEXT NOT NULL PRIMARY KEY
+);
+```
+
+One row per gene the user has marked complete. A gene with `'parsed'`
+rows in `tagging` but no row here is parsed but incomplete; a gene with
+no `'parsed'` rows is unparsed.
+
 **`concat_groups`** - not required from whatever builds the project.
 ParaSorter creates it itself (`CREATE TABLE IF NOT EXISTS`), same as
 `tagging`, and is the only thing that ever writes to it - this is where
@@ -128,6 +143,26 @@ row as stale if its `tips` no longer matches that group's rows in
 `concat_groups` (in `rowid` order). PhyloFisher's
 `parasorter_compat.py to_tsv` reads this table to add the merged
 sequences to the database.
+
+**`concat_residue_choices`** - not required from whatever builds the
+project. ParaSorter creates it itself and rewrites a gene's rows
+alongside `concat_groups`:
+
+```sql
+CREATE TABLE concat_residue_choices (
+  gene_id  TEXT NOT NULL,
+  group_id INTEGER NOT NULL,  -- matches concat_groups.group_id
+  col      INTEGER NOT NULL,  -- 0-based column in the gene's untrimmed .aln
+  residue  TEXT NOT NULL,     -- the residue the user picked (may be 'X')
+  PRIMARY KEY (gene_id, group_id, col)
+);
+```
+
+Residues picked by hand in the **Preview** dialog for conflict columns
+(where a group's members disagree). Each one replaces the automatic pick
+at that column, and `concat_sequences.sequence` already includes it. A
+choice at a column that is no longer a conflict (for example, after the
+group's members change) is ignored.
 
 
 ## Expected file layout inside the `files` table

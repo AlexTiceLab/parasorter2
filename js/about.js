@@ -10,7 +10,7 @@ function showAbout(parent) {
 
     aboutWindow = new BrowserWindow({
         width: 420,
-        height: 400,
+        height: 520,
         resizable: false,
         minimizable: false,
         maximizable: false,

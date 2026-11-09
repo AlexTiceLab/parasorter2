@@ -36,7 +36,8 @@ window.AlignmentRenderer = (function () {
   var NAME_PADDING = 8; // left/right padding around each name in its pane
   var FONT = '11px monospace';
   var RULER_FONT = '9px monospace';
-  var RULER_INTERVAL = 10; // a tick + 1-based position number every 10 columns
+  var RULER_INTERVAL = 10; // a tick + 1-based position number every 10 columns at the default COL_WIDTH - see pickRulerInterval for other widths
+  var MIN_TEXT_COL_WIDTH = 7; // below this many px per column, residue letters are skipped (unreadable anyway) and only color fills drawn
   // A <canvas> element silently stops rendering at all - not an error, just
   // a permanently blank/broken bitmap - once either of its dimensions goes
   // past 65,535px on at least some systems (confirmed empirically: fine at
@@ -68,6 +69,18 @@ window.AlignmentRenderer = (function () {
     var rowHeight = options.rowHeight || 22;
     var rulerHeight = options.rulerHeight || 24;
     var darkMode = !!options.darkMode;
+    // options.colWidth: pixels per alignment column - defaults to
+    // COL_WIDTH (the main panel's fixed size); the Concat Select group
+    // preview passes its own to zoom in/out (js/scripts.js's
+    // setGroupPreviewColWidth). May be fractional and well under 1px when
+    // zoomed far out - residue letters are only drawn once a column is
+    // wide enough to read them (MIN_TEXT_COL_WIDTH), below that each
+    // column is just its color fill.
+    var colWidth = options.colWidth > 0 ? options.colWidth : COL_WIDTH;
+    var fontPx = Math.max(6, Math.min(Math.round(colWidth * 0.85), Math.round(rowHeight * 0.7)));
+    var seqFont = colWidth === COL_WIDTH ? FONT : fontPx + 'px monospace';
+    var drawText = colWidth >= MIN_TEXT_COL_WIDTH;
+    var rulerInterval = pickRulerInterval(colWidth);
     var bgColor = darkMode ? '#1e1e1e' : '#fff';
     var textColor = darkMode ? '#e4e4e7' : '#000';
     var paralogColor = darkMode ? '#7aa2f7' : 'blue';
@@ -108,7 +121,7 @@ window.AlignmentRenderer = (function () {
 
     var maxY = rows.reduce(function (m, r) { return Math.max(m, r.y); }, 0);
     var height = maxY + rowHeight / 2 + 4;
-    var seqWidth = maxLen * COL_WIDTH;
+    var seqWidth = maxLen * colWidth;
 
     // rulerScrollEl's own content (below) is all position:absolute, which
     // doesn't contribute to a parent's height - without this, both it and
@@ -164,20 +177,21 @@ window.AlignmentRenderer = (function () {
       var startPx = scrollLeft - (tileWidthPx - viewWidth) / 2;
       startPx = Math.max(0, Math.min(startPx, seqWidth - tileWidthPx));
 
-      var colStart = Math.floor(startPx / COL_WIDTH);
-      var colEnd = Math.min(maxLen, Math.ceil((startPx + tileWidthPx) / COL_WIDTH));
-      paintedStartPx = colStart * COL_WIDTH;
-      paintedWidthPx = (colEnd - colStart) * COL_WIDTH;
+      var colStart = Math.floor(startPx / colWidth);
+      var colEnd = Math.min(maxLen, Math.ceil((startPx + tileWidthPx) / colWidth));
+      paintedStartPx = colStart * colWidth;
+      paintedWidthPx = (colEnd - colStart) * colWidth;
+      var canvasPx = Math.ceil(paintedWidthPx);
 
       // Assigning .width/.height - even to a value equal to the current
       // one - clears both the bitmap and all context state, so font/
       // alignment need resetting on every repaint, not just the first.
-      seqCanvas.width = paintedWidthPx;
+      seqCanvas.width = canvasPx;
       seqCanvas.height = height;
-      seqCanvas.style.width = paintedWidthPx + 'px';
+      seqCanvas.style.width = canvasPx + 'px';
       seqCanvas.style.height = height + 'px';
       seqCanvas.style.left = paintedStartPx + 'px';
-      sctx.font = FONT;
+      sctx.font = seqFont;
       sctx.textAlign = 'center';
       sctx.textBaseline = 'middle';
 
@@ -192,11 +206,15 @@ window.AlignmentRenderer = (function () {
           var color = window.Alignment.colorFor(ch);
           // Local to this window, not the full alignment - seqCanvas only
           // ever spans [paintedStartPx, paintedStartPx + paintedWidthPx).
-          var x = (i - colStart) * COL_WIDTH;
+          // Snapped to whole pixels (and at least 1 wide) so a fractional
+          // colWidth doesn't leave antialiased seams between cells, or
+          // drop columns entirely when zoomed out past 1px per column.
+          var x = Math.floor((i - colStart) * colWidth);
+          var w = Math.max(1, Math.floor((i + 1 - colStart) * colWidth) - x);
 
           if (color) {
             sctx.fillStyle = color;
-            sctx.fillRect(x, boxTop, COL_WIDTH, rowHeight);
+            sctx.fillRect(x, boxTop, w, rowHeight);
             // A real residue-group fill is its own (non-theme) color, same
             // as a taxon's tree_colors.tsv background - black has always
             // read fine on it, on either theme.
@@ -208,7 +226,19 @@ window.AlignmentRenderer = (function () {
           }
           // Gaps render as the literal "-" from the alignment, same as
           // every other column, rather than being left blank.
-          sctx.fillText(ch.toUpperCase(), x + COL_WIDTH / 2, r.y);
+          if (drawText) sctx.fillText(ch.toUpperCase(), x + colWidth / 2, r.y);
+        }
+      });
+
+      // Highlights in their own pass after every residue is painted, so a
+      // neighboring cell's fill can't paint over an outline - matters once
+      // zoomed out far enough that a column is only a pixel or two wide.
+      rows.forEach(function (r) {
+        if (!r.highlightCols) return;
+        var boxTop = r.y - rowHeight / 2;
+        r.highlightCols.forEach(function (_v, i) {
+          if (i < colStart || i >= colEnd) return;
+          var x = Math.floor((i - colStart) * colWidth);
 
           // r.highlightCols: an optional Set of 0-based column indices to
           // outline distinctly, on top of the normal fill/text above - only
@@ -216,15 +246,24 @@ window.AlignmentRenderer = (function () {
           // onGroupPreviewClick) sets this, to flag columns where members
           // disagreed and the priority rule silently picked a winner
           // (Alignment.mergeGroupSequence's conflicts). Unused by the main
-          // panel's own rows.
-          if (r.highlightCols && r.highlightCols.has(i)) {
+          // panel's own rows. A Map (column -> CSS color) instead of a Set
+          // picks each column's outline color (a falsy value falls back
+          // to the default orange) - the preview uses that to set apart
+          // columns the user has already resolved by hand.
+          var hl = (r.highlightCols instanceof Map && r.highlightCols.get(i)) || '#f59e0b';
+          if (colWidth < 6) {
+            // Too narrow for an outline to read - a solid bar instead, at
+            // least 2px wide so it stays visible zoomed all the way out.
+            sctx.fillStyle = hl;
+            sctx.fillRect(x, boxTop, Math.max(2, Math.ceil(colWidth)), rowHeight);
+          } else {
             sctx.save();
-            sctx.strokeStyle = '#f59e0b';
+            sctx.strokeStyle = hl;
             sctx.lineWidth = 2;
-            sctx.strokeRect(x + 1, boxTop + 1, COL_WIDTH - 2, rowHeight - 2);
+            sctx.strokeRect(x + 1, boxTop + 1, colWidth - 2, rowHeight - 2);
             sctx.restore();
           }
-        }
+        });
       });
     }
 
@@ -283,15 +322,15 @@ window.AlignmentRenderer = (function () {
       // what's scrolled into view, not column 1 every time - on a huge
       // alignment, redrawing every tick from the very start just to skip
       // past nearly all of them would be wasted work on every scroll.
-      var firstVisibleCol = Math.max(1, Math.floor(scrollLeft / COL_WIDTH) + 1);
-      var startCol = Math.max(RULER_INTERVAL, Math.floor(firstVisibleCol / RULER_INTERVAL) * RULER_INTERVAL);
-      for (var col = startCol; col <= maxLen; col += RULER_INTERVAL) {
+      var firstVisibleCol = Math.max(1, Math.floor(scrollLeft / colWidth) + 1);
+      var startCol = Math.max(rulerInterval, Math.floor(firstVisibleCol / rulerInterval) * rulerInterval);
+      for (var col = startCol; col <= maxLen; col += rulerInterval) {
         // col is the 1-based position being labeled; (col - 1) is its
         // 0-based column index, centered the same way the residues
         // themselves are - then shifted by scrollLeft, since this canvas
         // is viewport-relative now rather than sharing the full
         // alignment's own coordinate space.
-        var localX = (col - 1) * COL_WIDTH + COL_WIDTH / 2 - scrollLeft;
+        var localX = (col - 1) * colWidth + colWidth / 2 - scrollLeft;
         if (localX < -20) continue; // scrolled past on the left - later ticks (below) are still ahead
         if (localX > canvasWidth + 20) break; // past the right edge - every later tick is even further right
         rctx.beginPath();
@@ -336,8 +375,8 @@ window.AlignmentRenderer = (function () {
       edgeCanvas.style.height = rulerHeight + 'px';
       ectx.clearRect(0, 0, canvasWidth, rulerHeight);
 
-      var firstCol = Math.max(1, Math.floor(scrollLeft / COL_WIDTH) + 1);
-      var lastCol = Math.min(maxLen, Math.ceil((scrollLeft + viewWidth) / COL_WIDTH));
+      var firstCol = Math.max(1, Math.floor(scrollLeft / colWidth) + 1);
+      var lastCol = Math.min(maxLen, Math.ceil((scrollLeft + viewWidth) / colWidth));
 
       // Blanks out anything past the body's own true right edge, so a fixed
       // tick that happens to land in that gap - real width to rulerScrollEl's
@@ -474,7 +513,19 @@ window.AlignmentRenderer = (function () {
     // #names-resizer has been dragged.
     rulerSpacerEl.style.width = namesPaneWidth + 'px';
 
-    return {width: seqWidth, height: height, namesWidth: namesWidth};
+    return {width: seqWidth, height: height, namesWidth: namesWidth, colWidth: colWidth};
+  }
+
+  // The fixed ticks' spacing for a given column width: every 10 columns
+  // at the default width (unchanged from before zoom existed), widening
+  // to 20/50/100/... as columns shrink, so the position numbers never
+  // crowd into each other.
+  function pickRulerInterval(colWidth) {
+    var steps = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
+    for (var k = 0; k < steps.length; k++) {
+      if (steps[k] * colWidth >= 45) return steps[k];
+    }
+    return steps[steps.length - 1];
   }
 
   return {render: render, COL_WIDTH: COL_WIDTH};

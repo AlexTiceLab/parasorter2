@@ -10,6 +10,10 @@ contextBridge.exposeInMainWorld("api", {
     // by the main process) or null if the dialog was canceled.
     openTreeDialog: () => ipcRenderer.invoke('parasorter:open_tree_dialog'),
     openAlignmentDialog: () => ipcRenderer.invoke('parasorter:open_alignment_dialog'),
+    // Standalone mode's Save tree / Save alignment - see main.js's
+    // parasorter:save_text_file. Resolves to the saved path, or null if
+    // the dialog was canceled.
+    saveTextFile: (opts) => ipcRenderer.invoke('parasorter:save_text_file', opts),
     // Export as PDF - see main.js's parasorter:export_pdf. Resolves to the
     // saved file's path, or null if the save dialog was canceled.
     exportPdf: (opts) => ipcRenderer.invoke('parasorter:export_pdf', opts),

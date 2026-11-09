@@ -1,7 +1,7 @@
 {
   "name": "parasorter-superdev",
   "productName": "ParaSorter",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "A cross-platform desktop application for manual inspection of homolog trees. Renders tree files directly (Newick), colors them from a tree_colors.tsv file, and supports rooting. Part of the PhyloFisher project.",
   "author": "PhyloFisher Project",
   "license": "MIT",
@@ -34,7 +34,11 @@
   "build": {
     "appId": "com.alexticelab.parasorter",
     "linux": {
-      "target": ["AppImage", "deb", "rpm"],
+      "target": [
+        "AppImage",
+        "deb",
+        "rpm"
+      ],
       "category": "Science",
       "executableName": "parasorter",
       "maintainer": "PhyloFisher Project <robert.ervin.jones@gmail.com>"
@@ -55,7 +59,10 @@
       "target": [
         {
           "target": "dmg",
-          "arch": ["arm64", "x64"]
+          "arch": [
+            "arm64",
+            "x64"
+          ]
         }
       ]
     }

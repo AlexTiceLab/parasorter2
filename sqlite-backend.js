@@ -70,6 +70,32 @@ function createSqliteApi(deps) {
   PRIMARY KEY (gene_id, group_id)
 )`;
 
+    // Residues the user picked by hand for a concat group's conflict
+    // columns - columns where members disagreed and mergeGroupSequence's
+    // automatic rule picked a winner (js/scripts.js's showGroupPreview
+    // lets the user override that, including with 'X'). `col` is the
+    // 0-based column in the gene's untrimmed .aln alignment, the same
+    // numbering mergeGroupSequence's conflicts use. Rewritten wholesale
+    // per gene alongside concat_groups, so a deleted group's choices go
+    // with it.
+    const CONCAT_RESIDUE_CHOICES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS concat_residue_choices (
+  gene_id  TEXT NOT NULL,
+  group_id INTEGER NOT NULL,
+  col      INTEGER NOT NULL,
+  residue  TEXT NOT NULL,
+  PRIMARY KEY (gene_id, group_id, col)
+)`;
+
+    // Genes the user has explicitly marked "complete" (js/scripts.js's
+    // Mark complete button) - one row per completed gene, absent
+    // otherwise. Combined with `tagging`, a gene is in one of three states:
+    // unparsed (no 'parsed' rows), parsed-incomplete ('parsed' rows, no
+    // row here), or parsed-complete (a row here). Next tree skips
+    // completed genes.
+    const COMPLETED_GENES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS completed_genes (
+  gene_id TEXT NOT NULL PRIMARY KEY
+)`;
+
     function requireDb(id) {
         const db = openDatabases.get(id);
         if (!db) throw new Error('No open project database for id ' + id + ' (already closed?)');
@@ -113,6 +139,8 @@ function createSqliteApi(deps) {
             db.exec(CONCAT_GROUPS_TABLE_SQL); // self-provisioned, same as TAGGING_TABLE_SQL above
             ensureConcatGroupsModeColumn(db); // upgrades a table from before `mode` existed
             db.exec(CONCAT_SEQUENCES_TABLE_SQL); // self-provisioned, same as TAGGING_TABLE_SQL above
+            db.exec(CONCAT_RESIDUE_CHOICES_TABLE_SQL); // self-provisioned, same as TAGGING_TABLE_SQL above
+            db.exec(COMPLETED_GENES_TABLE_SQL); // self-provisioned, same as TAGGING_TABLE_SQL above
 
             const id = nextDatabaseId++;
             openDatabases.set(id, db);
@@ -224,6 +252,22 @@ function createSqliteApi(deps) {
             }
         },
 
+        // Every completed gene id, as an array - js/scripts.js loads this
+        // once per project into a Set rather than querying per gene.
+        completedGenesList(id) {
+            return requireDb(id).prepare('SELECT gene_id FROM completed_genes').all().map((r) => r.gene_id);
+        },
+
+        // Marks (complete = true) or unmarks a gene as complete.
+        completedGenesSet(id, geneId, complete) {
+            const db = requireDb(id);
+            if (complete) {
+                db.prepare('INSERT OR IGNORE INTO completed_genes (gene_id) VALUES (?)').run(geneId);
+            } else {
+                db.prepare('DELETE FROM completed_genes WHERE gene_id = ?').run(geneId);
+            }
+        },
+
         // [{tip, group_id, mode}, ...] for this gene - [] if nothing's grouped yet.
         concatGroupsGet(id, geneId) {
             const rows = requireDb(id).prepare(
@@ -244,6 +288,32 @@ function createSqliteApi(deps) {
                     'INSERT INTO concat_groups (gene_id, tip, group_id, mode) VALUES (?, ?, ?, ?)'
                 );
                 rows.forEach((r) => insert.run(geneId, r.tip, r.group_id, r.mode));
+                db.exec('COMMIT');
+            } catch (err) {
+                try { db.exec('ROLLBACK'); } catch (_e2) { /* nothing to roll back */ }
+                throw err;
+            }
+        },
+
+        // [{group_id, col, residue}, ...] for this gene - [] if none chosen.
+        concatChoicesGet(id, geneId) {
+            const rows = requireDb(id).prepare(
+                'SELECT group_id, col, residue FROM concat_residue_choices WHERE gene_id = ?'
+            ).all(geneId);
+            return rows.map((r) => ({ group_id: r.group_id, col: r.col, residue: r.residue }));
+        },
+
+        // Wholesale replaces this gene's residue choices with `rows`
+        // ([{group_id, col, residue}, ...]) - same semantics as concatGroupsSet.
+        concatChoicesSet(id, geneId, rows) {
+            const db = requireDb(id);
+            db.exec('BEGIN');
+            try {
+                db.prepare('DELETE FROM concat_residue_choices WHERE gene_id = ?').run(geneId);
+                const insert = db.prepare(
+                    'INSERT INTO concat_residue_choices (gene_id, group_id, col, residue) VALUES (?, ?, ?, ?)'
+                );
+                rows.forEach((r) => insert.run(geneId, r.group_id, r.col, r.residue));
                 db.exec('COMMIT');
             } catch (err) {
                 try { db.exec('ROLLBACK'); } catch (_e2) { /* nothing to roll back */ }

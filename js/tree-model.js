@@ -235,8 +235,77 @@ window.TreeModel = (function () {
     })(root);
   }
 
+  // Returns a NEW graph with every leaf named in `names` (a Set) removed,
+  // keeping the current display root (graph.rootIdx) as the root. An
+  // internal node left with a single child is dissolved into that child,
+  // the two branch lengths summed - the usual "prune" operation (what
+  // ete3's prune / nw_prune do) - so no unary nodes are left behind. That
+  // child keeps its own support/label; the dissolved node's is dropped,
+  // since it no longer describes any split. A root left with one child
+  // hands the root role to that child (the root's own branch length
+  // means nothing). Returns null if nothing would be left.
+  function pruneLeaves(graph, names) {
+    function prune(node) {
+      if (!node.children || node.children.length === 0) {
+        return names.has(node.name) ? null : node;
+      }
+      const kept = node.children.map(prune).filter(Boolean);
+      if (kept.length === 0) return null;
+      if (kept.length === 1) {
+        const only = kept[0];
+        return Object.assign({}, only, { length: (node.length || 0) + (only.length || 0) });
+      }
+      return Object.assign({}, node, { children: kept });
+    }
+
+    const pruned = prune(getRootedTree(graph, graph.rootIdx));
+    if (!pruned) return null;
+    pruned.length = 0;
+    return buildGraphFromNested(pruned);
+  }
+
+  // Newick text for the graph, rooted at its current display root (so any
+  // rerooting the user did is what gets written). Branch lengths are
+  // written only if the tree has at least one nonzero one - the graph
+  // stores a missing length as 0 (see buildGraphFromNested's connect), so
+  // a cladogram would otherwise come back out with ":0" on every branch.
+  // Internal nodes get their support value, or failing that their label.
+  function toNewick(graph) {
+    const rooted = getRootedTree(graph, graph.rootIdx);
+    let anyLength = false;
+    (function scan(node) {
+      if (node.length) anyLength = true;
+      node.children.forEach(scan);
+    })(rooted);
+
+    // Unquoted Newick names can't contain whitespace or any of ()[]':;,
+    // - anything that does gets single-quoted, with embedded quotes
+    // doubled, per the Newick spec.
+    function quote(name) {
+      if (name == null || name === '') return '';
+      return /[\s()[\]':;,]/.test(name) ? "'" + name.replace(/'/g, "''") + "'" : name;
+    }
+
+    function write(node, isRoot) {
+      let s;
+      if (node.children.length === 0) {
+        s = quote(node.name);
+      } else {
+        s = '(' + node.children.map(c => write(c, false)).join(',') + ')';
+        if (node.support != null) s += node.support;
+        else if (node.label) s += quote(node.label);
+      }
+      if (anyLength && !isRoot) s += ':' + node.length;
+      return s;
+    }
+
+    return write(rooted, true) + ';\n';
+  }
+
   return {
     buildGraphFromNested,
+    pruneLeaves,
+    toNewick,
     getRootedTree,
     rerootOnEdge,
     midpointRoot,

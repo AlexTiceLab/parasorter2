@@ -94,7 +94,14 @@ function makeSqliteConcatGroupsStore(dbId) {
         byGroup.get(r.group_id).tips.push(r.tip);
       });
       var groups = [];
-      byGroup.forEach(function (g, groupId) { groups.push({id: groupId, tips: g.tips, mode: g.mode}); });
+      byGroup.forEach(function (g, groupId) { groups.push({id: groupId, tips: g.tips, mode: g.mode, choices: {}}); });
+      // Hand-picked residues for conflict columns (see showGroupPreview),
+      // {column: residue} per group.
+      var byId = new Map(groups.map(function (g) { return [g.id, g]; }));
+      window.sqliteApi.concatChoicesGet(dbId, geneId).forEach(function (r) {
+        var g = byId.get(r.group_id);
+        if (g) g.choices[r.col] = r.residue;
+      });
       return groups;
     },
     // Wholesale replaces this gene's groups with `groups`
@@ -104,11 +111,16 @@ function makeSqliteConcatGroupsStore(dbId) {
     // clobber, just whatever's currently grouped.
     save: function (geneId, groups) {
       var rows = [];
+      var choiceRows = [];
       groups.forEach(function (g) {
         g.tips.forEach(function (tip) { rows.push({tip: tip, group_id: g.id, mode: g.mode}); });
+        Object.keys(g.choices || {}).forEach(function (col) {
+          choiceRows.push({group_id: g.id, col: Number(col), residue: g.choices[col]});
+        });
       });
       try {
         window.sqliteApi.concatGroupsSet(dbId, geneId, rows);
+        window.sqliteApi.concatChoicesSet(dbId, geneId, choiceRows);
       } catch (err) {
         console.warn('Could not save concatenation groups for ' + geneId + ': ' + err.message);
       }
@@ -198,10 +210,15 @@ var collapsedClades = new Set();
 // Sort Ascending/Descending flips just that one split. Per gene, like
 // collapsedClades.
 var rotatedClades = new Set();
-// Tip -> Higher Taxonomy name for every colored tip (the same tips
-// colorMap colors), so a collapsed row can name the groups it's made of -
-// see TreeRenderer.summarizeClade. Rebuilt per gene alongside colorMap.
+// Tip -> Higher Taxonomy name for every tip that has one - colored
+// database tips and uncolored newly-added taxa alike - so a collapsed row
+// can name the groups it's made of - see TreeRenderer.summarizeClade.
+// Rebuilt per gene alongside colorMap.
 var cladeGroupMap = new Map();
+// Tip -> 'ortholog' / 'paralog' / 'addition' (Project.tipKind), so a
+// collapsed row can say what it's made of. Rebuilt per gene alongside
+// cladeGroupMap.
+var cladeKindMap = new Map();
 
 // Re-runs the always-visible search bar's find against the freshly-drawn
 // #svg (set to runFind once the find bar is wired up, inside the
@@ -219,7 +236,7 @@ var refreshFind = null;
 // concatGroupsStore, mirroring how taggingStore persists o/p/d decisions
 // but with only one live record per gene (no unparsed/parsed distinction).
 var concatSelectMode = false;
-var concatGroups = [];          // [{id, tips: [tipName, ...], mode: 'o'|'p'}, ...] for the current gene - mode is the group's own destined ortholog/paralog slot, see onGroupModeClick
+var concatGroups = [];          // [{id, tips: [tipName, ...], mode: 'o'|'p', choices: {column: residue}}, ...] for the current gene - mode is the group's own destined ortholog/paralog slot, see onGroupModeClick; choices are hand-picked conflict residues, see showGroupPreview
 var activeConcatGroupId = null; // the group the next same-taxon click appends to, or null if none is "open"
 var nextConcatGroupId = 1;      // next id to hand out - reset per gene in loadProjectGeneAtIndex
 var concatGroupsStore = null;   // where concatGroups gets read/written - see makeSqliteConcatGroupsStore, set alongside taggingStore in openProject
@@ -255,6 +272,15 @@ var CONCAT_GROUP_COLORS = ['#f59e0b', '#10b981', '#8b5cf6', '#06b6d4', '#ef4444'
 var appMode = null;
 var standaloneTreePath = null;      // basename shown in the status line
 var standaloneAlignmentPath = null; // ditto, and doubles as "an alignment is loaded"
+var standaloneAlignmentText = null; // that file's raw text - Save alignment filters it rather than re-serializing alignmentSeqs, see saveStandaloneAlignment
+// Standalone mode's delete workflow: tips whose "d" box is checked (see
+// TreeRenderer.render's deleteMarks option - the renderer adds/removes
+// names here itself), and every tip "Delete marked" has removed so far
+// from the current tree - kept so an alignment loaded AFTER a deletion
+// gets the same sequences dropped, and so Save alignment knows what to
+// leave out. Both reset when a new tree is loaded.
+var standaloneMarked = new Set();
+var standaloneDeleted = new Set();
 
 // Browsing a sgt_constructor/PhyloFisher-style database, read directly out
 // of a .sqlite database (see js/project-source.js) - the only way this
@@ -262,6 +288,13 @@ var standaloneAlignmentPath = null; // ditto, and doubles as "an alignment is lo
 var projectSource = null;   // a ProjectSource (the open database)
 var taggingStore = null;    // where THIS gene's Unparsed/Parsed decisions get read/written - see makeSqliteTaggingStore above
 var projectGenes = [];      // [{id, treeRelPath, finalRelPath, trimmedRelPath, alnRelPath}, ...]
+// Gene ids the user has explicitly marked complete (the "Mark complete"
+// button) - loaded once per project from the database's completed_genes
+// table and kept in sync with it by setCurrentGeneComplete. Together with
+// whether a gene has a 'parsed' tagging record, this gives every gene one
+// of three states (see geneStatus): unparsed, parsed-incomplete, or
+// parsed-complete. Next tree skips completed genes.
+var completedGenes = new Set();
 var projectGeneIndex = -1;
 var dbTaxa = new Map();
 var inputTaxa = new Map();
@@ -501,7 +534,7 @@ function onConcatTipClick(tipName) {
       // (see onGroupModeClick for switching a group to 'p' instead, when
       // it's meant to land as a paralog - e.g. an established taxon that
       // already has its own ortholog elsewhere in this gene).
-      var group = {id: nextConcatGroupId++, tips: [tipName], mode: 'o'};
+      var group = {id: nextConcatGroupId++, tips: [tipName], mode: 'o', choices: {}};
       concatGroups.push(group);
       activeConcatGroupId = group.id;
     }
@@ -568,10 +601,15 @@ function onGroupPreviewClick(group, taxonLabel, $btn) {
 // thousands of alignment columns still scrolls/renders fine, and (unlike
 // the plain alert() this replaced) the dialog can always be scrolled and
 // closed regardless of how long the sequence is. Any column where members
-// disagreed and the priority rule silently picked a winner
+// disagreed and the contiguity/majority rule picked a winner
 // (result.conflicts) is outlined on the merged row via highlightCols, and
-// listed below the alignment too. Nothing is saved or written anywhere -
-// see mergeGroupSequence's own comment for the merge algorithm itself.
+// listed below the alignment too, each with a dropdown to override the
+// automatic pick with any member's residue or 'X' (onConflictChoice) -
+// clicking an outlined cell jumps to and opens that column's dropdown.
+// Overridden columns are outlined in CONFLICT_CHOSEN_COLOR instead. A
+// choice is saved with the group (group.choices) and flows into the
+// written merged sequence; nothing else here is saved. See
+// mergeGroupSequence's own comment for the merge algorithm itself.
 //
 // Columns where every group member is a gap contribute nothing to the
 // merge (mergeGroupSequence's `gapped` marks those '-') and would just be
@@ -583,8 +621,19 @@ function onGroupPreviewClick(group, taxonLabel, $btn) {
 // mergeGroupSequence's own result (what saveConcatSequences actually
 // writes) is untouched.
 var GROUP_PREVIEW_MERGED_ROW = '__merged__'; // synthetic seqMap/row key for the extra "Merged result" row below - not a real tip name a FASTA header could ever produce
+var CONFLICT_CHOSEN_COLOR = '#16a34a'; // outline for a conflict column the user resolved by hand (unresolved ones stay the renderer's default orange) - matches .conflict-swatch.chosen
+// Zoom for the preview's alignment, as pixels per column (the main panel's
+// AlignmentRenderer.COL_WIDTH is 100%). Kept for the rest of the session
+// across previews, like the main tree zoom. groupPreviewState remembers
+// what's currently shown so a zoom change can redraw it in place.
+var GROUP_PREVIEW_MIN_COL_WIDTH = 0.1;
+var GROUP_PREVIEW_MAX_COL_WIDTH = 40;
+var groupPreviewColWidth = null; // null = AlignmentRenderer.COL_WIDTH
+var groupPreviewState = null;    // {group, taxonLabel, seqMap, colCount, renderedColWidth} while the modal is showing
+var groupPreviewZoomAnchorPx = null; // viewport x to hold fixed across the next re-render's zoom change (null = left edge)
+
 function showGroupPreview(group, taxonLabel, seqMap) {
-  var result = window.Alignment.mergeGroupSequence(group.tips, seqMap);
+  var result = window.Alignment.mergeGroupSequence(group.tips, seqMap, group.choices);
   if (!result) {
     alert('Could not preview ' + taxonLabel + ': one or more of its tips has no sequence in the untrimmed (.aln) alignment.');
     return;
@@ -608,7 +657,9 @@ function showGroupPreview(group, taxonLabel, seqMap) {
   var rowSeqMap = new Map(group.tips.map(function (tip) { return [tip, filterSeq(seqMap.get(tip))]; }));
   rowSeqMap.set(GROUP_PREVIEW_MERGED_ROW, filterSeq(result.gapped));
 
-  var conflictCols = new Set(result.conflicts.map(function (c) { return origToKept.get(c.column); }));
+  var conflictCols = new Map(result.conflicts.map(function (c) {
+    return [origToKept.get(c.column), c.chosen ? CONFLICT_CHOSEN_COLOR : null];
+  }));
   var rowHeight = 22;
   var rows = group.tips.map(function (tip, i) {
     return {name: tip, y: rowHeight * i + rowHeight / 2};
@@ -624,38 +675,144 @@ function showGroupPreview(group, taxonLabel, seqMap) {
     + ' (' + group.tips.length + ' tip' + (group.tips.length === 1 ? '' : 's') + ', ' + result.sequence.length + ' residues)');
   $('#group-preview-modal').css('display', 'flex');
 
+  // Re-rendering (after a residue choice or a zoom change) rebuilds every
+  // canvas - keep the user where they were rather than snapping back to
+  // column 1. Tracked as a (fractional) column under an anchor point
+  // rather than a raw scrollLeft, so it survives a zoom change too:
+  // the column under the mouse for Ctrl/Cmd+scroll, the view's center
+  // for the zoom buttons, the left edge otherwise.
+  var scrollEl = document.getElementById('group-preview-scroll');
+  var $conflicts = $('#group-preview-conflicts');
+  var colWidth = groupPreviewColWidth || window.AlignmentRenderer.COL_WIDTH;
+  var prevColWidth = groupPreviewState ? groupPreviewState.renderedColWidth : colWidth;
+  var anchorPx = groupPreviewZoomAnchorPx || 0;
+  groupPreviewZoomAnchorPx = null;
+  var anchorCol = (scrollEl.scrollLeft + anchorPx) / prevColWidth;
+  var prevConflictsScrollTop = $conflicts.scrollTop();
+  groupPreviewState = {group: group, taxonLabel: taxonLabel, seqMap: seqMap, colCount: keptCols.length, renderedColWidth: colWidth};
+  updateGroupPreviewZoomLabel();
+
   window.AlignmentRenderer.render(
     {
-      scrollEl: document.getElementById('group-preview-scroll'),
+      scrollEl: scrollEl,
       namesEl: document.getElementById('group-preview-names'),
       rulerScrollEl: document.getElementById('group-preview-ruler-scroll'),
       rulerSpacerEl: document.getElementById('group-preview-ruler-spacer')
     },
     rows,
     rowSeqMap,
-    {rowHeight: rowHeight, rulerHeight: 24, darkMode: darkMode}
+    {rowHeight: rowHeight, rulerHeight: 24, darkMode: darkMode, colWidth: colWidth}
   );
+  scrollEl.scrollLeft = anchorCol * colWidth - anchorPx;
 
-  var $conflicts = $('#group-preview-conflicts');
   $conflicts.empty();
+  var selectByKeptCol = new Map();
   if (result.conflicts.length === 0) {
     $conflicts.text('No overlapping tips disagreed on a residue.');
   } else {
-    $('<div></div>').text(result.conflicts.length + ' column(s) had disagreeing residues (outlined above) - kept the higher-priority tip\'s residue:').appendTo($conflicts);
+    $('<div></div>').text(result.conflicts.length + ' column(s) had disagreeing residues (outlined above) - by default kept the residue from the more locally contiguous tip (contig = fraction of nearby columns it covers), or the majority among contiguous tips. Pick a residue (or X) from a column\'s dropdown, or click its outlined cell, to override:').appendTo($conflicts);
     result.conflicts.forEach(function (c) {
-      var others = c.others.map(function (o) { return o.tip + '=' + o.residue; }).join(', ');
+      function fmtScore(s) { return s.toFixed(2); }
+      var others = c.others.map(function (o) { return o.tip + '=' + o.residue + ' (' + fmtScore(o.score) + ')'; }).join(', ');
       // origToKept, not c.column directly - matches the collapsed numbering
       // the ruler above actually shows now that all-gap columns are hidden.
-      $('<div></div>')
-        .append('<span class="conflict-swatch"></span>')
-        .append(document.createTextNode('column ' + (origToKept.get(c.column) + 1) + ': kept ' + c.winner.tip + '=' + c.winner.residue + ' over ' + others))
+      var keptCol = origToKept.get(c.column);
+      var $select = buildConflictChoiceSelect(c);
+      $select.on('change', function () {
+        onConflictChoice(group, c.column, this.value, taxonLabel, seqMap);
+      });
+      selectByKeptCol.set(keptCol, $select);
+      $('<div class="conflict-row"></div>')
+        .append($('<span class="conflict-swatch"></span>').toggleClass('chosen', !!c.chosen))
+        .append(document.createTextNode('column ' + (keptCol + 1) + ': '))
+        .append($select)
+        .append(document.createTextNode(' auto: ' + c.winner.tip + '=' + c.winner.residue
+          + ' (contig ' + fmtScore(c.winner.score) + ') over ' + others + ' [' + c.reason + ']'))
         .appendTo($conflicts);
     });
   }
+  $conflicts.scrollTop(prevConflictsScrollTop);
+
+  // Clicking an outlined cell on the merged row jumps to that column's
+  // dropdown and opens it. Rebound on every render (.off first) since
+  // this closes over the current group/result.
+  var mergedRowTop = rowHeight * group.tips.length;
+  $(scrollEl).off('click.conflictChoice').on('click.conflictChoice', function (e) {
+    var rect = scrollEl.getBoundingClientRect();
+    var y = e.clientY - rect.top;
+    if (y < mergedRowTop || y >= mergedRowTop + rowHeight) return;
+    var keptCol = Math.floor((e.clientX - rect.left + scrollEl.scrollLeft) / colWidth);
+    var $select = selectByKeptCol.get(keptCol);
+    if (!$select) return;
+    $select[0].scrollIntoView({block: 'nearest'});
+    $select.trigger('focus');
+    try { $select[0].showPicker(); } catch (_e) { /* not supported - focus alone still lets the keyboard pick */ }
+  });
+}
+
+// The dropdown for one conflict column: "Auto (R)" (no choice - the
+// merge's own rule decides), then each distinct residue the overlapping
+// members have there (labelled with which tips have it), then X.
+function buildConflictChoiceSelect(c) {
+  var $select = $('<select class="conflict-choice"></select>');
+  $('<option></option>').val('').text('Auto (' + c.winner.residue.toUpperCase() + ')').appendTo($select);
+  var tipsByResidue = new Map();
+  [c.winner].concat(c.others).forEach(function (m) {
+    var key = m.residue.toUpperCase();
+    if (!tipsByResidue.has(key)) tipsByResidue.set(key, []);
+    tipsByResidue.get(key).push(m.tip);
+  });
+  tipsByResidue.forEach(function (tips, residue) {
+    if (residue === 'X') return; // offered below regardless
+    $('<option></option>').val(residue).text(residue + ' (' + tips.join(', ') + ')').appendTo($select);
+  });
+  $('<option></option>').val('X').text('X (unknown)').appendTo($select);
+  $select.val(c.chosen ? c.chosen.toUpperCase() : '');
+  return $select;
+}
+
+// A conflict dropdown changed: record (or clear, for "Auto") the choice on
+// the group, save it - which also rewrites the group's merged sequence in
+// concat_sequences - and redraw the preview with it applied.
+function onConflictChoice(group, column, residue, taxonLabel, seqMap) {
+  if (!group.choices) group.choices = {};
+  if (residue) group.choices[column] = residue;
+  else delete group.choices[column];
+  saveConcatGroupsForCurrentGene();
+  showGroupPreview(group, taxonLabel, seqMap);
 }
 
 function closeGroupPreviewModal() {
   $('#group-preview-modal').hide();
+  groupPreviewState = null;
+}
+
+// Sets the preview's zoom (pixels per column, clamped) and redraws it in
+// place, keeping the column at viewport x anchorPx where it is - see
+// showGroupPreview's own scroll-restoring comment.
+function setGroupPreviewColWidth(colWidth, anchorPx) {
+  colWidth = Math.min(GROUP_PREVIEW_MAX_COL_WIDTH, Math.max(GROUP_PREVIEW_MIN_COL_WIDTH, colWidth));
+  groupPreviewColWidth = colWidth;
+  if (!groupPreviewState) { updateGroupPreviewZoomLabel(); return; }
+  if (anchorPx == null) anchorPx = document.getElementById('group-preview-scroll').clientWidth / 2;
+  groupPreviewZoomAnchorPx = anchorPx;
+  showGroupPreview(groupPreviewState.group, groupPreviewState.taxonLabel, groupPreviewState.seqMap);
+}
+
+// Zoom that fits the whole (gap-collapsed) merged alignment in the
+// preview's visible width.
+function fitGroupPreviewZoom() {
+  if (!groupPreviewState || !groupPreviewState.colCount) return;
+  var viewWidth = document.getElementById('group-preview-scroll').clientWidth;
+  setGroupPreviewColWidth(viewWidth / groupPreviewState.colCount, 0);
+}
+
+function updateGroupPreviewZoomLabel() {
+  var colWidth = groupPreviewColWidth || window.AlignmentRenderer.COL_WIDTH;
+  var pct = colWidth / window.AlignmentRenderer.COL_WIDTH * 100;
+  $('#group-preview-zoom-reset').text((pct < 10 ? pct.toFixed(1) : Math.round(pct)) + '%');
+  $('#group-preview-zoom-out').prop('disabled', colWidth <= GROUP_PREVIEW_MIN_COL_WIDTH);
+  $('#group-preview-zoom-in').prop('disabled', colWidth >= GROUP_PREVIEW_MAX_COL_WIDTH);
 }
 
 function saveConcatGroupsForCurrentGene() {
@@ -684,7 +841,7 @@ var concatAlnCache = {source: null, geneId: null, seqs: null};
 function saveConcatSequences(gene, groups) {
   var source = projectSource; // captured - the project could be switched before this save runs
   if (!source) return;
-  var snapshot = groups.map(function (g) { return {id: g.id, tips: g.tips.slice()}; });
+  var snapshot = groups.map(function (g) { return {id: g.id, tips: g.tips.slice(), choices: Object.assign({}, g.choices)}; });
   concatSequencesSaveChain = concatSequencesSaveChain.then(function () {
     if (snapshot.length === 0 || gene.alnRelPath == null) return null;
     if (concatAlnCache.source === source && concatAlnCache.geneId === gene.id) return concatAlnCache.seqs;
@@ -695,7 +852,7 @@ function saveConcatSequences(gene, groups) {
   }).then(function (seqMap) {
     var rows = [];
     snapshot.forEach(function (g) {
-      var result = seqMap ? window.Alignment.mergeGroupSequence(g.tips, seqMap) : null;
+      var result = seqMap ? window.Alignment.mergeGroupSequence(g.tips, seqMap, g.choices) : null;
       if (result) rows.push({group_id: g.id, tips: g.tips, sequence: result.sequence});
     });
     window.sqliteApi.concatSequencesSet(source.dbId, gene.id, rows);
@@ -917,9 +1074,12 @@ function renderFromGraph() {
     onToggleCollapse: toggleCollapse,
     onRotate: toggleRotate,
     cladeGroupMap: cladeGroupMap,
+    cladeKindMap: cladeKindMap,
     concatVisual: concatVisual,
     darkMode: darkMode,
-    enableTagging: appMode === 'project'
+    enableTagging: appMode === 'project',
+    deleteMarks: appMode === 'standalone' ? standaloneMarked : null,
+    onToggleDeleteMark: updateStandaloneButtons
   });
 
   elements = svgInfo.elements;
@@ -949,7 +1109,7 @@ function renderTaxonomyPanel(layoutRoot) {
       // One row for the whole collapsed clade, described the same way the
       // tree's own collapsed row is (TreeRenderer.summarizeClade): its
       // shared color, or stripes of each color in it.
-      var summary = window.TreeRenderer.summarizeClade(node.leafNames, colorMap, cladeGroupMap);
+      var summary = window.TreeRenderer.summarizeClade(node.leafNames, colorMap, cladeGroupMap, cladeKindMap);
       var anyColored = summary.entries.some(function (e) { return e.color; });
       var neutral = window.TreeRenderer.neutralCladeColor(darkMode);
       rows.push({
@@ -1028,7 +1188,7 @@ function renderAlignmentPanel(layoutRoot) {
       // every row below it lined up with the tree.
       rows.push({
         name: null,
-        displayName: '▸ ' + window.TreeRenderer.summarizeClade(node.leafNames, colorMap, cladeGroupMap).label,
+        displayName: '▸ ' + window.TreeRenderer.summarizeClade(node.leafNames, colorMap, cladeGroupMap, cladeKindMap).label,
         displayKind: 'collapsed',
         y: (window.TreeRenderer.TOP_MARGIN + node.y * window.TreeRenderer.ROW_HEIGHT) * treeScale
       });
@@ -1328,6 +1488,75 @@ function loadTrimmedDerivedDataForCurrentGene(tipNames, unparsedExists) {
   }).catch(function () { /* labels/tags just stay at their defaults for this gene */ });
 }
 
+// 'unparsed' (no saved decisions yet), 'incomplete' (saved/Parsed
+// decisions, not yet marked complete), or 'complete' (explicitly marked
+// complete with the "Mark complete" button).
+function geneStatus(gene) {
+  if (completedGenes.has(gene.id)) return 'complete';
+  if (taggingStore && taggingStore.has(gene.id, 'parsed')) return 'incomplete';
+  return 'unparsed';
+}
+
+var GENE_STATUS_MARKERS = {unparsed: '☐ ', incomplete: '◐ ', complete: '☑ '};
+
+// Index of the first gene after `fromIdx` that isn't marked complete, or
+// -1 if every later gene is - what Next tree jumps to.
+function nextIncompleteGeneIndex(fromIdx) {
+  for (var i = fromIdx + 1; i < projectGenes.length; i++) {
+    if (!completedGenes.has(projectGenes[i].id)) return i;
+  }
+  return -1;
+}
+
+// Syncs everything that depends on the current gene's completion state:
+// the Mark complete button's label/highlight, Next tree's disabled state
+// (nothing left to skip to), the gene picker's markers, and the status
+// line.
+function updateCompletionUi() {
+  var gene = projectGenes[projectGeneIndex];
+  var isComplete = !!(gene && completedGenes.has(gene.id));
+  $('#complete-button')
+    .prop('disabled', !gene)
+    .toggleClass('active btn-success', isComplete)
+    .toggleClass('btn-outline-success', !isComplete)
+    .text(isComplete ? '✓ Complete' : 'Mark complete')
+    .attr('title', isComplete
+      ? 'This tree is marked complete - Next tree skips it. Click to mark it incomplete again'
+      : 'Save this tree\'s decisions and mark it complete - Next tree will skip it');
+  $('#next-button').prop('disabled', !gene || nextIncompleteGeneIndex(projectGeneIndex) === -1);
+  populateGeneSelect();
+  updateStatusLabel();
+}
+
+// Marks (or unmarks) the current gene complete. Marking complete saves the
+// current decisions as this gene's Parsed record first (the same save
+// navigating away does), so a complete gene always has its final
+// decisions on disk - and does nothing if the user declines overwriting
+// an existing Parsed record. Unmarking only clears the flag, leaving the
+// gene parsed-incomplete.
+function setCurrentGeneComplete(complete) {
+  var gene = projectGenes[projectGeneIndex];
+  if (!gene || !projectSource) return;
+  if (complete && !autoSaveCurrentGeneDecisions()) return; // declined an overwrite - leave it incomplete
+  var wasAllComplete = projectGenes.length > 0 && completedGenes.size >= projectGenes.length;
+  try {
+    window.sqliteApi.completedGenesSet(projectSource.dbId, gene.id, complete);
+  } catch (err) {
+    alert('Could not update completion for ' + gene.id + ': ' + err.message);
+    return;
+  }
+  if (complete) completedGenes.add(gene.id); else completedGenes.delete(gene.id);
+  hasParsedTsv = !!(taggingStore && taggingStore.has(gene.id, 'parsed'));
+  updateTaggingViewButtons();
+  updateCompletionUi();
+  // Celebrate the moment the last gene is marked complete (only on that
+  // transition - not on reopening an already-finished project, and not
+  // again for unmark/re-mark of a gene in a finished project).
+  if (complete && !wasAllComplete && completedGenes.size >= projectGenes.length) {
+    showFireworks({message: 'All ' + projectGenes.length + ' genes complete!'});
+  }
+}
+
 // Rebuilds #gene-select's <option> list from projectGenes, marking
 // whichever one matches projectGeneIndex as selected - called once at the
 // end of loadProjectGeneAtIndex, so it covers both "a project just opened"
@@ -1344,10 +1573,9 @@ function populateGeneSelect() {
   $select.empty();
 
   projectGenes.forEach(function (gene, idx) {
-    var isParsed = !!(taggingStore && taggingStore.has(gene.id, 'parsed'));
     $('<option></option>')
       .val(idx)
-      .text((isParsed ? '☑ ' : '☐ ') + gene.id)
+      .text(GENE_STATUS_MARKERS[geneStatus(gene)] + gene.id)
       .prop('selected', idx === projectGeneIndex)
       .appendTo($select);
   });
@@ -1362,13 +1590,15 @@ function updateStatusLabel() {
     if (!graph) { $status.text(''); return; }
     var parts = ['Tree: ' + (standaloneTreePath ? window.modules.path.basename(standaloneTreePath) : title)];
     if (standaloneAlignmentPath) parts.push('Alignment: ' + window.modules.path.basename(standaloneAlignmentPath));
+    if (standaloneDeleted.size > 0) parts.push(standaloneDeleted.size + ' deleted (unsaved until Save tree / Save alignment)');
     $status.text(parts.join(' — '));
     return;
   }
 
   if (projectGenes[projectGeneIndex]) {
     $status.text('Project: ' + window.modules.path.basename(projectSource.rootPath) + ' — gene ' +
-      (projectGeneIndex + 1) + '/' + projectGenes.length + ': ' + projectGenes[projectGeneIndex].id);
+      (projectGeneIndex + 1) + '/' + projectGenes.length + ': ' + projectGenes[projectGeneIndex].id +
+      ' (' + {unparsed: 'unparsed', incomplete: 'parsed, incomplete', complete: 'parsed, complete'}[geneStatus(projectGenes[projectGeneIndex])] + ')');
 
     if (suspiciousClades.length > 0) {
       $('<span class="suspicious-badge"></span>')
@@ -1412,9 +1642,14 @@ async function loadProjectGeneAtIndex(idx, done) {
   var tipNames = graph.nodes.filter(function (n) { return n.isLeaf; }).map(function (n) { return n.name; });
   colorMap = window.Project.buildColorMap(tipNames, dbTaxa, inputTaxa, taxonomyColors);
   cladeGroupMap = new Map();
-  colorMap.forEach(function (color, tip) {
+  tipNames.forEach(function (tip) {
     var resolved = window.Project.resolveTip(tip, dbTaxa, inputTaxa);
     if (resolved && resolved.info.higherTaxonomy) cladeGroupMap.set(tip, resolved.info.higherTaxonomy);
+  });
+  cladeKindMap = new Map();
+  tipNames.forEach(function (tip) {
+    var kind = window.Project.tipKind(tip, dbTaxa, inputTaxa);
+    if (kind) cladeKindMap.set(tip, kind);
   });
   collapsedClades = new Set(); // collapses are per gene - see its declaration
   rotatedClades = new Set();
@@ -1462,12 +1697,10 @@ async function loadProjectGeneAtIndex(idx, done) {
   loadTrimmedDerivedDataForCurrentGene(tipNames, defaultLoad.unparsedExists);
 
   $('#prev-button').prop('disabled', idx <= 0);
-  $('#next-button').prop('disabled', idx >= projectGenes.length - 1);
-  populateGeneSelect();
+  updateCompletionUi(); // also Next tree's disabled state, the gene picker, and the status line
   $('#taggingViewParsed').toggleClass('active btn-success', defaultLoad.loadedParsed).toggleClass('btn-outline-success', !defaultLoad.loadedParsed);
   $('#taggingViewUnparsed').toggleClass('active btn-success', !defaultLoad.loadedParsed).toggleClass('btn-outline-success', defaultLoad.loadedParsed);
   updateTaggingViewButtons();
-  updateStatusLabel();
 
   if (done) done();
 }
@@ -1536,8 +1769,12 @@ async function openProject(dbPath, done) {
   projectGenes = genes;
   taggingStore = makeSqliteTaggingStore(source.dbId);
   concatGroupsStore = makeSqliteConcatGroupsStore(source.dbId);
+  completedGenes = new Set(window.sqliteApi.completedGenesList(source.dbId));
 
-  await loadProjectGeneAtIndex(0, done);
+  // Resume where the user left off: the first gene not marked complete
+  // (or the first gene, if every one is).
+  var startIdx = nextIncompleteGeneIndex(-1);
+  await loadProjectGeneAtIndex(startIdx === -1 ? 0 : startIdx, done);
 }
 
 // Standalone mode's own load path (see appMode's own comment) - the
@@ -1569,6 +1806,8 @@ async function loadStandaloneTree() {
   elements = {};
   collapsedClades = new Set();
   rotatedClades = new Set();
+  standaloneMarked.clear();
+  standaloneDeleted.clear();
   standaloneTreePath = result.path;
   title = window.modules.path.basename(result.path);
   // A currently-loaded alignment stays loaded (still row-matched by tip name
@@ -1584,6 +1823,7 @@ async function loadStandaloneTree() {
   // alignment on every gene change, just without a "gene" to key it off of.
   if (lastLayoutRoot) renderAlignmentPanel(lastLayoutRoot);
   updateStatusLabel();
+  updateStandaloneButtons();
 }
 
 // Wired to the "Load alignment" button - loads a single FASTA file into the
@@ -1609,11 +1849,156 @@ async function loadStandaloneAlignment() {
     return;
   }
 
+  // Tips already deleted from the current tree leave this alignment too,
+  // so it matches the tree it's shown against.
+  standaloneDeleted.forEach(function (name) { parsed.delete(name); });
+
   alignmentSeqs = parsed;
   standaloneAlignmentPath = result.path;
+  standaloneAlignmentText = result.content;
   alignmentLeftColBySource = {final: null, aln: null}; // a newly-loaded alignment starts scrolled to the left
   if (lastLayoutRoot) renderAlignmentPanel(lastLayoutRoot);
   updateStatusLabel();
+  updateStandaloneButtons();
+}
+
+// Enables/labels standalone mode's Delete marked / Save tree / Save
+// alignment buttons. Also TreeRenderer's onToggleDeleteMark callback, so
+// the marked count stays current as boxes are clicked.
+function updateStandaloneButtons() {
+  if (appMode !== 'standalone') return;
+  var n = standaloneMarked.size;
+  $('#delete-marked-button')
+    .prop('disabled', n === 0)
+    .text(n === 0 ? 'Delete marked' : 'Delete marked (' + n + ')');
+  $('#save-tree-button').prop('disabled', !graph);
+  $('#save-alignment-button').prop('disabled', !standaloneAlignmentPath);
+}
+
+// A clade-key Set (collapsedClades/rotatedClades - tip names joined by
+// '\n', see TreeModel.annotateCladeKeys) carried across a prune: each key
+// loses the deleted tips. A key left with one tip or none is dropped (it's
+// a single leaf now, or gone). oldKeys is every clade key in the tree
+// BEFORE the prune: a key that shrinks to exactly another old clade's key
+// means its node was dissolved into that child (see TreeModel.pruneLeaves),
+// so the entry now describes a clade the user never acted on. Collapsing
+// passes keepDissolved: the same tips stay collapsed, which is what was on
+// screen. Rotation doesn't: reversing that child would flip a clade the
+// user never rotated.
+function remapCladeKeys(keys, deleted, oldKeys, keepDissolved) {
+  var out = new Set();
+  keys.forEach(function (key) {
+    var tips = key.split('\n').filter(function (t) { return !deleted.has(t); });
+    if (tips.length < 2) return;
+    var newKey = tips.sort().join('\n');
+    if (newKey !== key && oldKeys.has(newKey) && !keepDissolved) return;
+    out.add(newKey);
+  });
+  return out;
+}
+
+// "Delete marked" - removes every marked tip from the tree (pruning the
+// branches it leaves behind - see TreeModel.pruneLeaves) and its sequence
+// from the alignment. Only the in-memory copies change; the files on disk
+// are untouched until Save tree / Save alignment.
+function deleteMarkedTips() {
+  if (appMode !== 'standalone' || !graph || standaloneMarked.size === 0) return;
+
+  var marked = new Set(standaloneMarked);
+  var tipCount = graph.nodes.filter(function (n) { return n.isLeaf; }).length;
+  if (marked.size >= tipCount) {
+    alert('Every tip is marked - at least one has to stay in the tree.');
+    return;
+  }
+  var inAlignment = Array.from(marked).filter(function (name) { return alignmentSeqs.has(name); }).length;
+  var msg = 'Delete ' + marked.size + ' marked sequence' + (marked.size === 1 ? '' : 's') + ' from the tree';
+  if (standaloneAlignmentPath) msg += ' (' + inAlignment + ' of them also from the alignment)';
+  msg += '?\n\nThe files on disk don\'t change until you use Save tree / Save alignment.';
+  if (!confirm(msg)) return;
+
+  var oldKeys = new Set();
+  var oldRooted = window.TreeModel.getRootedTree(graph, graph.rootIdx);
+  window.TreeModel.annotateCladeKeys(oldRooted);
+  (function walk(node) {
+    if (node.cladeKey) oldKeys.add(node.cladeKey);
+    node.children.forEach(walk);
+  })(oldRooted);
+
+  graph = window.TreeModel.pruneLeaves(graph, marked);
+  collapsedClades = remapCladeKeys(collapsedClades, marked, oldKeys, true);
+  rotatedClades = remapCladeKeys(rotatedClades, marked, oldKeys, false);
+  marked.forEach(function (name) {
+    alignmentSeqs.delete(name);
+    standaloneDeleted.add(name);
+  });
+  standaloneMarked.clear();
+
+  renderFromGraph();
+  updateStatusLabel();
+  updateStandaloneButtons();
+}
+
+// Suggested save name: the original file's name with ".pruned" (or
+// ".edited", if nothing's been deleted - e.g. just rerooted) before its
+// extension, next to the original, so the default never overwrites it.
+function suggestedSavePath(originalPath, newExt) {
+  var p = window.modules.path;
+  var ext = p.extname(originalPath);
+  var stem = p.basename(originalPath, ext);
+  return p.join(p.dirname(originalPath), stem + (standaloneDeleted.size > 0 ? '.pruned' : '.edited') + (newExt || ext));
+}
+
+// "Save tree" - writes the tree as currently shown (its current rooting,
+// deleted tips gone) as Newick. A NEXUS original is saved as .nwk, since
+// what's written is plain Newick.
+async function saveStandaloneTree() {
+  if (!graph) return;
+  var ext = window.modules.path.extname(standaloneTreePath || '').toLowerCase();
+  var newExt = (ext === '.nex' || ext === '.nexus' || ext === '') ? '.nwk' : null;
+  try {
+    await window.api.saveTextFile({
+      title: 'Save Tree',
+      defaultPath: suggestedSavePath(standaloneTreePath || 'tree.nwk', newExt),
+      filterName: 'Newick tree',
+      extensions: ['nwk', 'newick', 'tree', 'tre', 'treefile'],
+      content: window.TreeModel.toNewick(graph)
+    });
+  } catch (err) {
+    alert('Could not save tree: ' + err.message);
+  }
+}
+
+// Drops every record whose ID (the header's first word - the same key
+// Alignment.parseFasta uses) is in `names` from raw FASTA text, keeping
+// everything else byte-for-byte: other records' full headers (including
+// any description after the ID, which parseFasta discards), line
+// wrapping, and order.
+function filterFastaText(text, names) {
+  var out = [];
+  var keep = true;
+  String(text).split(/(?<=\n)/).forEach(function (line) {
+    if (line.charAt(0) === '>') {
+      keep = !names.has(line.slice(1).trim().split(/\s+/)[0]);
+    }
+    if (keep) out.push(line);
+  });
+  return out.join('');
+}
+
+// "Save alignment" - the loaded FASTA file minus every deleted sequence.
+async function saveStandaloneAlignment() {
+  if (!standaloneAlignmentPath) return;
+  try {
+    await window.api.saveTextFile({
+      title: 'Save Alignment',
+      defaultPath: suggestedSavePath(standaloneAlignmentPath),
+      filterName: 'FASTA alignment',
+      extensions: ['fasta', 'fa', 'faa', 'fna', 'fas', 'afa', 'aln', 'final', 'trimmed'],
+      content: filterFastaText(standaloneAlignmentText, standaloneDeleted)
+    });
+  } catch (err) {
+    alert('Could not save alignment: ' + err.message);
+  }
 }
 
 function setRerootMode(active) {
@@ -1676,6 +2061,10 @@ $(document).ready(function () {
     loadStandaloneAlignment().then(hide_spinner, hide_spinner);
   });
 
+  $('#delete-marked-button').on('click', deleteMarkedTips);
+  $('#save-tree-button').on('click', saveStandaloneTree);
+  $('#save-alignment-button').on('click', saveStandaloneAlignment);
+
   $('#open-project-button').on("click", function () {
     if (!autoSaveCurrentGeneDecisions()) return; // declined an overwrite - stay put
 
@@ -1694,12 +2083,22 @@ $(document).ready(function () {
     loadProjectGeneAtIndex(projectGeneIndex - 1, hide_spinner);
   });
 
+  // Skips genes marked complete - jumps to the next unparsed or
+  // parsed-incomplete one (Previous tree and the gene picker still reach
+  // every gene).
   $('#next-button').on("click", function () {
-    if (projectGeneIndex >= projectGenes.length - 1) return;
+    var nextIdx = nextIncompleteGeneIndex(projectGeneIndex);
+    if (nextIdx === -1) return;
     if (!autoSaveCurrentGeneDecisions()) return; // declined an overwrite - stay put
 
     show_spinner();
-    loadProjectGeneAtIndex(projectGeneIndex + 1, hide_spinner);
+    loadProjectGeneAtIndex(nextIdx, hide_spinner);
+  });
+
+  $('#complete-button').on("click", function () {
+    var gene = projectGenes[projectGeneIndex];
+    if (!gene) return;
+    setCurrentGeneComplete(!completedGenes.has(gene.id));
   });
 
   // Jump straight to any gene - same save-before-navigating guard as
@@ -2227,6 +2626,26 @@ $(document).ready(function () {
   });
 
   $('#group-preview-close').on('click', closeGroupPreviewModal);
+
+  // Preview zoom: buttons step by 1.5x around the view's center; Ctrl/Cmd+
+  // scroll (or trackpad pinch) zooms smoothly around the mouse, same
+  // gesture and step clamping as the main tree's own zoom below.
+  var GROUP_PREVIEW_ZOOM_STEP = 1.5;
+  function currentGroupPreviewColWidth() { return groupPreviewColWidth || window.AlignmentRenderer.COL_WIDTH; }
+  $('#group-preview-zoom-in').on('click', function () { setGroupPreviewColWidth(currentGroupPreviewColWidth() * GROUP_PREVIEW_ZOOM_STEP); });
+  $('#group-preview-zoom-out').on('click', function () { setGroupPreviewColWidth(currentGroupPreviewColWidth() / GROUP_PREVIEW_ZOOM_STEP); });
+  $('#group-preview-zoom-reset').on('click', function () { setGroupPreviewColWidth(window.AlignmentRenderer.COL_WIDTH); });
+  $('#group-preview-zoom-fit').on('click', fitGroupPreviewZoom);
+  document.getElementById('group-preview-scroll').addEventListener('wheel', function (e) {
+    if (!(e.ctrlKey || e.metaKey) || !groupPreviewState) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    delta = Math.max(-30, Math.min(30, delta));
+    var anchorPx = e.clientX - this.getBoundingClientRect().left;
+    setGroupPreviewColWidth(currentGroupPreviewColWidth() * Math.exp(-delta * 0.01), anchorPx);
+  }, {passive: false});
+  updateGroupPreviewZoomLabel();
   // Clicking the dimmed backdrop closes it too - but only a click that
   // lands on the overlay itself, not one that started inside the panel
   // and bubbled up (e.target === this rules that out).

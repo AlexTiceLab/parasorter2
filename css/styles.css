@@ -883,6 +883,24 @@ body.resizing-names {
    (only ever needed for an unusually large group) lives on
    .group-preview-body-row alone, so the ruler row above it never
    scrolls out of view in the first place. */
+/* Zoom controls in the preview's header - pushed right, next to the
+   close button, rather than centered by .modal-header's space-between. */
+.group-preview-zoom {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+  font-weight: normal;
+}
+
+.group-preview-zoom .btn {
+  min-width: 28px;
+}
+
+#group-preview-zoom-reset {
+  min-width: 56px;
+}
+
 .group-preview-ruler-row {
   display: flex;
   align-items: flex-start;
@@ -940,6 +958,26 @@ body.resizing-names {
   border-radius: 2px;
   margin-right: 6px;
   vertical-align: middle;
+}
+
+/* A conflict column the user resolved by hand - matches
+   CONFLICT_CHOSEN_COLOR in js/scripts.js. */
+.group-preview-conflicts .conflict-swatch.chosen {
+  border-color: #16a34a;
+}
+
+.group-preview-conflicts .conflict-row {
+  margin: 2px 0;
+}
+
+.group-preview-conflicts .conflict-choice {
+  font-size: 12px;
+  font-family: monospace;
+  margin-right: 4px;
+  background: var(--bg-page);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
 }
 
 /* Fixed, centered stack anchoring #reroot-banner/#concat-banner (the
@@ -1206,4 +1244,35 @@ body.resizing-names {
   gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid var(--border);
+}
+
+/* Fireworks celebration when every gene is complete - see js/fireworks.js */
+.fireworks-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 3000;
+}
+.fireworks-banner {
+  position: fixed;
+  top: 38%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 14px 28px;
+  border-radius: 12px;
+  background: rgba(20, 30, 45, 0.82);
+  color: #fff;
+  font-size: 1.6rem;
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 3001;
+  animation: fireworks-banner 9.5s ease forwards;
+}
+@keyframes fireworks-banner {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.8); }
+  6% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  85% { opacity: 1; }
+  100% { opacity: 0; }
 }
