@@ -97,8 +97,14 @@ jobs:
             echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
           fi
 
+      # Titles the GitHub release "v<version>" to match the tag (electron-
+      # builder defaults to the bare version, and doesn't expand macros in
+      # releaseInfo.releaseName, so it's passed in here instead).
       - name: Build and publish
-        run: npm run ${{ matrix.script }} -- --publish always
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          npm run ${{ matrix.script }} -- --publish always -c.releaseInfo.releaseName="v$version"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
