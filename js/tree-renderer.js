@@ -249,7 +249,33 @@ window.TreeRenderer = (function () {
     };
   }
 
+  // RIGHT_LABEL_SPACE is only a guess at how much room the tip labels
+  // need past the farthest branch tip - a long name at the end of a long
+  // branch (plus its o/p/d boxes) can run past it and get clipped at the
+  // SVG's right edge. Label positions don't depend on the width (only the
+  // full-row bands and suspicious-clade boxes, which stretch to the right
+  // edge, do), so draw once, measure how far right anything actually
+  // reaches, and if that's past the edge draw again with exactly that
+  // much more room.
   function render(containerEl, layout, options) {
+    var result = renderOnce(containerEl, layout, options, 0);
+    var overflow = Math.ceil(contentRight(result.svgEl) + LEFT_MARGIN - result.width);
+    if (overflow > 0) result = renderOnce(containerEl, layout, options, overflow);
+    return result;
+  }
+
+  // Right edge of every text and per-tip control (o/p/d / delete boxes,
+  // concat outlines) - not the full-row bands, which just follow the width.
+  function contentRight(svgEl) {
+    var right = 0;
+    svgEl.querySelectorAll('text, rect.checkmark, rect.concat-group-box').forEach(function (el) {
+      var b = el.getBBox();
+      right = Math.max(right, b.x + b.width);
+    });
+    return right;
+  }
+
+  function renderOnce(containerEl, layout, options, extraRightSpace) {
     options = options || {};
     var colorMap = options.colorMap || new Map();
     var tooltipMap = options.tooltipMap || new Map();
@@ -307,7 +333,7 @@ window.TreeRenderer = (function () {
     var branchDefaultColor = darkMode ? '#8a8a8e' : '#555';
 
     var xUnitWidth = layout.maxX > 0 ? Math.max(MAX_X_UNIT_WIDTH / layout.maxX, 20) : 40;
-    var width = LEFT_MARGIN * 2 + layout.maxX * xUnitWidth + RIGHT_LABEL_SPACE;
+    var width = LEFT_MARGIN * 2 + layout.maxX * xUnitWidth + RIGHT_LABEL_SPACE + extraRightSpace;
     var height = TOP_MARGIN * 2 + RULER_HEIGHT + layout.maxY * ROW_HEIGHT;
 
     var svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
